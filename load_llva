@@ -1,0 +1,97 @@
+subjectassessmentcollectionsllva <- subjectassessmentcollections_raw %>%
+  filter(crfcode == "llva", Cohort != "S-Screening")
+
+llva_subjects <- subjects_raw
+llva_subjectvisits <- subjectvisits_raw
+
+llva <- subjectassessmentcollectionsllva %>%
+  left_join(
+    llva_subjectvisits,
+    by = c("subjectcode", "visitid", "completeddate")
+  ) %>%
+  left_join(
+    llva_subjects,
+    by = c(
+      "subjectcode" = "subjectnumber",
+      "sitecode"
+    )
+  ) %>%
+  select(
+    sitecode,
+    subjectcode,
+    treatmentarmcode,
+    cohort,
+    Cohort_1,
+    Cohort,
+    visitid,
+    completeddate,
+    category,
+    assessment_name,
+    measure,
+    date_entry,
+    date_modified
+  ) %>% distinct() %>%
+  mutate(
+    measure = suppressWarnings(as.numeric(measure))
+  ) %>%
+  mutate(
+    assessment_name = case_when(
+      assessment_name == "LLVA - Letter Score" ~ "LetterScore",
+      assessment_name == "LLVA - Approximate SNELLEN visual acuity" ~ "Snellen",
+      TRUE ~ assessment_name
+    ),
+    Eye = case_when(
+      category == "OD/right" ~ "OD",
+      category == "OS/left" ~ "OS",
+      TRUE ~ category
+    )
+  ) %>%
+  pivot_wider(
+    names_from = c(assessment_name, Eye),
+    values_from = measure,
+    names_glue = "LLVA_{assessment_name}_{Eye}"
+  ) %>%
+  mutate(
+    visitid = factor(
+      visitid,
+      levels = visit_order,
+      ordered = TRUE
+    )
+  ) %>%
+  arrange(subjectcode, visitid) %>%
+  group_by(subjectcode) %>%
+  mutate(
+    Baseline_LLVA_OD = first(
+      LLVA_LetterScore_OD[
+        visitid == "001A" &
+          !is.na(LLVA_LetterScore_OD)
+      ]
+    ),
+    
+    Baseline_LLVA_OS = first(
+      LLVA_LetterScore_OS[
+        visitid == "001A" &
+          !is.na(LLVA_LetterScore_OS)
+      ]
+    ),
+    
+    Change_LLVA_OD =
+      LLVA_LetterScore_OD - Baseline_LLVA_OD,
+    
+    Change_LLVA_OS =
+      LLVA_LetterScore_OS - Baseline_LLVA_OS,
+    
+    improved10 =
+      any(
+        Change_LLVA_OD >= 10 |
+          Change_LLVA_OS >= 10,
+        na.rm = TRUE
+      )
+  ) %>%
+  ungroup() %>%
+  left_join(
+    visit_map,
+    by = "visitid"
+  )
+
+

@@ -1,0 +1,436 @@
+subjectassessmentcollectionsoct  <- subjectassessmentcollections_raw %>% filter(crfcode == "oct")
+
+subjects <- subjects_raw
+
+#subjects <- read_csv("data/subjects.csv")
+
+subjectvisits <- subjectvisits_raw
+
+
+# Pivot Wider to take out long dataset
+
+subjectassessmentcollectionsoct_wide <- subjectassessmentcollectionsoct %>%
+distinct()%>%
+  pivot_wider(
+    id_cols = c(
+      subjectcode,
+      visitid,
+      completeddate,
+      sitecode,
+      visit_name,
+      cohort,
+      Cohort,
+      Cohort_1,
+      date_entry,
+      date_modified
+    ),
+    names_from = c(category, assessment_name),
+    values_from = measure
+  ) 
+
+# Calculate Baseline characteristics
+
+calc_change_oct <- function(data, column, prefix) {
+  
+  baseline_col <- paste0("Baseline_", prefix)
+  current_col  <- paste0("Current_", prefix)
+  change_col   <- paste0("Change_From_Baseline_", prefix)
+  
+  data %>%
+    mutate(
+      "{column}" := as.numeric(.data[[column]])
+    ) %>%
+    group_by(subjectcode) %>%
+    mutate(
+      !!baseline_col := first(
+        .data[[column]][
+          visitid == "001A" &
+            !is.na(.data[[column]])
+        ],
+        default = NA_real_
+      ),
+      !!current_col := .data[[column]],
+      !!change_col := .data[[column]] - .data[[baseline_col]]
+    ) %>%
+    ungroup()
+}
+
+#calculate Varius variables which making them changeable 
+
+subjectassessmentcollectionsoct_wide <-
+  subjectassessmentcollectionsoct_wide %>%
+  
+  # PROS Average Inner Thickness
+  calc_change_oct(
+    "OD/right_OCT - PROS Average Inner Thickness",
+    "OD_PROS_Inner_Thickness"
+  ) %>%
+  calc_change_oct(
+    "OS/left_OCT - PROS Average Inner Thickness",
+    "OS_PROS_Inner_Thickness"
+  ) %>%
+  
+  # PROS Center Subfield Thickness
+  calc_change_oct(
+    "OD/right_OCT - PROS Center Subfield Thk",
+    "OD_PROS_Center_Subfield_Thk"
+  ) %>%
+  calc_change_oct(
+    "OS/left_OCT - PROS Center Subfield Thk",
+    "OS_PROS_Center_Subfield_Thk"
+  ) %>%
+  
+  # Retinal Average Total Thickness
+  calc_change_oct(
+    "OD/right_OCT - Retinal Average Total Thickness",
+    "OD_Retinal_Average_Total_Thickness"
+  ) %>%
+  calc_change_oct(
+    "OS/left_OCT - Retinal Average Total Thickness",
+    "OS_Retinal_Average_Total_Thickness"
+  ) %>%
+  
+  # Retinal Center Subfield Thickness
+  calc_change_oct(
+    "OD/right_OCT - Retinal Center Subfield Thk",
+    "OD_Retinal_Center_Subfield_Thk"
+  ) %>%
+  calc_change_oct(
+    "OS/left_OCT - Retinal Center Subfield Thk",
+    "OS_Retinal_Center_Subfield_Thk"
+  ) %>%
+  
+  # EZ Loss Area
+  calc_change_oct(
+    "OD/right_OCT - EZ loss Area",
+    "OD_EZ_Loss_Area"
+  ) %>%
+  calc_change_oct(
+    "OS/left_OCT - EZ loss Area",
+    "OS_EZ_Loss_Area"
+  ) %>%
+  # PROS Average Total Thickness
+  calc_change_oct(
+    "OD/right_OCT - PROS Average Total Thickness",
+    "OD_PROS_Average_Total_Thickness"
+  ) %>%
+  calc_change_oct(
+    "OS/left_OCT - PROS Average Total Thickness",
+    "OS_PROS_Average_Total_Thickness"
+  ) %>%
+  
+  # Retinal Average Inner Thickness
+  calc_change_oct(
+    "OD/right_OCT - Retinal Average Inner Thickness",
+    "OD_Retinal_Average_Inner_Thickness"
+  ) %>%
+  calc_change_oct(
+    "OS/left_OCT - Retinal Average Inner Thickness",
+    "OS_Retinal_Average_Inner_Thickness"
+  ) %>%
+  
+  # RPE Atrophy Area (listed as REP Atrophy Area in source)
+  calc_change_oct(
+    "OD/right_OCT - REP Atrophy Area",
+    "OD_RPE_Atrophy_Area"
+  ) %>%
+  calc_change_oct(
+    "OS/left_OCT - REP Atrophy Area",
+    "OS_RPE_Atrophy_Area"
+  )
+
+
+# Combining general characteristics
+
+combined_data1oct <- subjectassessmentcollectionsoct_wide %>%
+  left_join(
+    subjectvisits,
+    by = c("subjectcode", "visitid", "completeddate")
+  ) %>%
+  left_join(
+    subjects,
+    by = c(
+      "subjectcode" = "subjectnumber",
+      "sitecode"
+    )
+  )
+
+# Making Visit a factor
+
+    oct <- combined_data1oct %>%
+      mutate(
+        
+        visitid = factor(
+          visitid,
+          levels = visit_order,
+          ordered = TRUE
+        )
+      ) %>%
+      arrange(subjectcode, visitid)
+    
+# Making a Visit map- to dayfrom know data
+    
+
+    oct <- oct %>%
+      left_join(visit_map, by = "visitid")
+   
+    first_non_na <- function(x) {
+      x <- x[!is.na(x)]
+      if (length(x) == 0) NA else x[1]
+    }
+    
+# Recoding various characteristics
+    
+    # oct <- oct %>%
+    #   mutate(
+    #     treatmentarmcode = recode(
+    #       treatmentarmcode,
+    #       `1` = "ATSN-201",
+    #       `2` = "Control"
+    #     ),
+    #     sitecode = recode(
+    #       sitecode,
+    #       RFSW = "Retina Foundation of the Southwest",
+    #       UOFM = "University of Miami - Bascom Palmer",
+    #       OHSU = "Oregon Health & Science University",
+    #       CHLA = "Children's Hospital Los Angeles",
+    #       CHOP = "Children's Hospital of Philadelphia",
+    #       MEEI = "Massachusetts Eye and Ear"
+    #     ),
+    #     Cohort = recode(
+    #       cohort,
+    #       `A-Unilateral 2-OS` = "Unilateral",
+    #       `B-Bilateral 3-OU` = "Bilateral (Two Eligible Eyes)",
+    #       `B-Bilateral 1-OD` = "Bilateral (One Eligible Eye)",
+    #       `B-Bilateral 2-OS` = "Bilateral (One Eligible Eye)"
+    #     )
+    #   )
+    # 
+  
+    
+# Enabling main data variables to be interchangeable in the data table
+    
+    oct_columns <- list(
+      
+      PROS_Inner_Thickness = c(
+        "Current_OD_PROS_Inner_Thickness",
+        "Current_OS_PROS_Inner_Thickness",
+        
+        "Baseline_OD_PROS_Inner_Thickness",
+        "Baseline_OS_PROS_Inner_Thickness",
+        
+        "Change_From_Baseline_OD_PROS_Inner_Thickness",
+        "Change_From_Baseline_OS_PROS_Inner_Thickness"
+      ),
+      
+      PROS_Center_Subfield_Thk = c(
+        "Current_OD_PROS_Center_Subfield_Thk",
+        "Current_OS_PROS_Center_Subfield_Thk",
+        
+        "Baseline_OD_PROS_Center_Subfield_Thk",
+        "Baseline_OS_PROS_Center_Subfield_Thk",
+        
+        "Change_From_Baseline_OD_PROS_Center_Subfield_Thk",
+        "Change_From_Baseline_OS_PROS_Center_Subfield_Thk"
+      ),
+      PROS_Average_Total_Thickness = c(
+        "Current_OD_PROS_Average_Total_Thickness",
+        "Current_OS_PROS_Average_Total_Thickness",
+        "Baseline_OD_PROS_Average_Total_Thickness",
+        "Baseline_OS_PROS_Average_Total_Thickness",
+        "Change_From_Baseline_OD_PROS_Average_Total_Thickness",
+        "Change_From_Baseline_OS_PROS_Average_Total_Thickness"
+      ),
+      
+      Retinal_Average_Total_Thickness = c(
+        "Current_OD_Retinal_Average_Total_Thickness",
+        "Current_OS_Retinal_Average_Total_Thickness",
+        
+        "Baseline_OD_Retinal_Average_Total_Thickness",
+        "Baseline_OS_Retinal_Average_Total_Thickness",
+        
+        "Change_From_Baseline_OD_Retinal_Average_Total_Thickness",
+        "Change_From_Baseline_OS_Retinal_Average_Total_Thickness"
+      ),
+      
+      Retinal_Center_Subfield_Thk = c(
+        "Current_OD_Retinal_Center_Subfield_Thk",
+        "Current_OS_Retinal_Center_Subfield_Thk",
+        
+        "Baseline_OD_Retinal_Center_Subfield_Thk",
+        "Baseline_OS_Retinal_Center_Subfield_Thk",
+        
+        "Change_From_Baseline_OD_Retinal_Center_Subfield_Thk",
+        "Change_From_Baseline_OS_Retinal_Center_Subfield_Thk"
+      ),
+      Retinal_Average_Inner_Thickness = c(
+        "Current_OD_Retinal_Average_Inner_Thickness",
+        "Current_OS_Retinal_Average_Inner_Thickness",
+        "Baseline_OD_Retinal_Average_Inner_Thickness",
+        "Baseline_OS_Retinal_Average_Inner_Thickness",
+        "Change_From_Baseline_OD_Retinal_Average_Inner_Thickness",
+        "Change_From_Baseline_OS_Retinal_Average_Inner_Thickness"
+      ),
+      RPE_Atrophy_Area = c(
+        "Current_OD_RPE_Atrophy_Area",
+        "Current_OS_RPE_Atrophy_Area",
+        "Baseline_OD_RPE_Atrophy_Area",
+        "Baseline_OS_RPE_Atrophy_Area",
+        "Change_From_Baseline_OD_RPE_Atrophy_Area",
+        "Change_From_Baseline_OS_RPE_Atrophy_Area"
+      ),
+      
+      
+      EZ_Loss_Area = c(
+        "Current_OD_EZ_Loss_Area",
+        "Current_OS_EZ_Loss_Area",
+        
+        "Baseline_OD_EZ_Loss_Area",
+        "Baseline_OS_EZ_Loss_Area",
+        
+        "Change_From_Baseline_OD_EZ_Loss_Area",
+        "Change_From_Baseline_OS_EZ_Loss_Area"
+      )
+    )
+    
+#Secondary variables for the graph
+    
+    oct_columns2 <- list(
+ 
+      PROS_Inner_Thickness =
+        
+      c("OCT - PROS Average Inner Thickness"),
+      
+      
+      
+      PROS_Center_Subfield_Thk =
+      
+      c("OCT - PROS Center Subfield Thk" ),
+      
+      
+      
+      PROS_Average_Total_Thickness =
+      
+      c("OCT - PROS Average Total Thickness"),
+          Retinal_Average_Total_Thickness =
+      
+      c("OCT - Retinal Average Total Thickness"),
+      
+      Retinal_Center_Subfield_Thk =
+      c("OCT - Retinal Center Subfield Thk"),
+    
+      
+    Retinal_Average_Inner_Thickness =
+    
+      c("OCT - Retinal Average Inner Thickness"),
+    
+      RPE_Atrophy_Area =
+      c(
+        "OCT - REP Atrophy Area",
+        "OCT - RPE Atrophy"
+      ),
+      
+      EZ_Loss_Area =
+      c("OCT - EZ loss Area")
+    )
+
+oct <- oct %>%
+   rename(
+     Site = sitecode,
+     `Participant ID` = subjectcode,
+     `Treatment Group` = treatmentarmcode,
+     Visit = visitid,
+     `Assessment Date` = completeddate
+   ) #%>%
+
+subjectassessmentcollectionsoct <- subjectassessmentcollectionsoct %>%
+  left_join(
+    subjectvisits,
+    by = c("subjectcode", "visitid", "completeddate")
+  ) %>%
+  left_join(
+    subjects,
+    by = c(
+      "subjectcode" = "subjectnumber",
+      "sitecode"
+    )
+  ) %>%
+  mutate(
+    
+    visitid = factor(
+      visitid,
+      levels = visit_order,
+      ordered = TRUE
+    )
+  ) %>%
+  arrange(subjectcode, visitid) %>%
+  
+  left_join(visit_map, by = "visitid")%>%
+  # 
+  # mutate(
+  #   treatmentarmcode = recode(
+  #     treatmentarmcode,
+  #     `1` = "ATSN-201",
+  #     `2` = "Control"
+  #   ),
+  #   sitecode = recode(
+  #     sitecode,
+  #     RFSW = "Retina Foundation of the Southwest",
+  #     UOFM = "University of Miami - Bascom Palmer",
+  #     OHSU = "Oregon Health & Science University",
+  #     CHLA = "Children's Hospital Los Angeles",
+  #     CHOP = "Children's Hospital of Philadelphia",
+  #     MEEI = "Massachusetts Eye and Ear"
+  #   ),
+  #   Cohort = recode(
+  #     cohort,
+  #     `A-Unilateral 2-OS` = "Unilateral",
+  #     `B-Bilateral 3-OU` = "Bilateral (Two Eligible Eyes)",
+  #     `B-Bilateral 1-OD` = "Bilateral (One Eligible Eye)",
+  #     `B-Bilateral 2-OS` = "Bilateral (One Eligible Eye)"
+  #   )
+  # 
+  # ) %>%
+  # mutate(
+  #   Cohort_1 = case_when(
+  #     cohort == "B-Bilateral 2-OS" & category == "OD/right" ~
+  #       "Bilateral (One Eligible Eye): Treated (Non-Study Eye)",
+  #     
+  #     cohort == "B-Bilateral 1-OD" & category == "OS/left" ~
+  #       "Bilateral (One Eligible Eye): Treated (Non-Study Eye)",
+  #     
+  #     cohort == "B-Bilateral 2-OS" & category == "OS/left" ~
+  #       "Bilateral (One Eligible Eye): Treated (Eligible Study Eye)",
+  #     
+  #     cohort == "B-Bilateral 1-OD" & category == "OD/right" ~
+  #       "Bilateral (One Eligible Eye): Treated (Eligible Study Eye)",
+  #     
+  #     cohort == "A-Unilateral 2-OS" & category == "OD/right" ~
+  #       "Unilateral: Untreated (Non-Study Eye)",
+  #     
+  #     cohort == "A-Unilateral 2-OD" & category == "OS/left" ~
+  #       "Unilateral: Untreated (Non-Study Eye)",
+  #     
+  #     cohort == "A-Unilateral 2-OS" & category == "OS/left" ~
+  #       "Unilateral: Treated (Study Eye)",
+  #     
+  #     cohort == "A-Unilateral 2-OD" & category == "OD/right" ~
+  #       "Unilateral: Treated (Study Eye)",
+  #     cohort == "B-Bilateral 3-OU" ~ "Bilateral (Two Eligible Eyes): Treated (Eligible Study Eye)",
+  #     
+  #     TRUE ~ NA
+  #   )
+  # ) %>%
+  rename(
+    Site = sitecode,
+    `Participant ID` = subjectcode,
+    `Treatment Group` = treatmentarmcode,
+    Visit = visitid,
+    `Assessment Date` = completeddate
+  )
+    
+oct <- oct %>%
+  filter(cohort != "S-Screening")
+
+
+  

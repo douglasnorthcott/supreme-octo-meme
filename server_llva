@@ -1,0 +1,272 @@
+mod_longitudinal_server3<- function(id, metric_label) {
+  moduleServer(id, function(input, output, session) {
+    
+
+
+
+filtered_datallva <- reactive({
+  
+  dat <- llva
+
+  if (isTRUE(input$improved10llva)) {
+    dat <- dat %>%
+      filter(improved10)
+  }
+  
+  if (input$sitellva != "All") {
+    dat <- dat %>% filter(sitecode == input$sitellva)
+  }
+  
+  if (input$subjectllva != "All") {
+    dat <- dat %>% filter(subjectcode == input$subjectllva)
+  }
+  
+
+  
+  if (input$cohortllva != "All") {
+    dat <- dat %>% filter(Cohort == input$cohortllva)
+  }
+  
+  if (input$visitllva != "All") {
+    dat <- dat %>% filter(visitid == input$visitllva)
+  }
+
+  if (input$studydayllva != "All") {
+    dat <- dat %>% filter(StudyDay == input$studydayllva)
+  }
+
+  dat
+
+})
+
+observeEvent(input$reset_filterllva, {
+  
+  updateSelectInput(session, "sitellva",
+                    selected = "All")
+  
+  updateSelectInput(session, "subjectllva",
+                    selected = "All")
+  
+ 
+  updateSelectInput(session, "cohortllva",
+                    selected = "All")
+  
+  updateSelectInput(session, "visitllva",
+                    selected = "All")
+  
+  updateSelectInput(session, "studydayllva",
+                    selected = "All")
+  
+  updateCheckboxInput(session, "improved10llva",
+                      value = FALSE)
+  
+})
+
+
+
+
+
+
+output$llvaPlot <- renderPlotly({
+  
+  plot_datallva <- filtered_datallva() %>%
+    select(
+      subjectcode,
+      visitid,
+      Cohort_1,
+      StudyDay,
+      Change_LLVA_OD,
+      Change_LLVA_OS
+    ) %>%
+    pivot_longer(
+      cols = c(Change_LLVA_OD, Change_LLVA_OS),
+      names_to = "Eye",
+      values_to = "Change"
+    ) %>%
+    filter(!is.na(Change)) %>%
+    group_by(StudyDay, Cohort_1) %>%
+    summarise(
+      Visit = paste(unique(visitid), collapse = ", "),
+      MeanChange = mean(Change, na.rm = TRUE),
+      N_Subjects = n_distinct(subjectcode),
+      N_Eyes = n(),
+      .groups = "drop"
+    ) %>%
+    mutate(
+      HoverText = paste0(
+        "<b>Visit:</b> ", Visit,
+        "<br><b>Study Day:</b> ", StudyDay,
+        "<br><b>Mean Change:</b> ", round(MeanChange, 1), " letters",
+        "<br><b>N Subjects:</b> ", N_Subjects,
+        "<br><b>N Eyes:</b> ", N_Eyes
+      )
+    )
+  
+  cohort_colors <- c(
+    
+    "Bilateral (One Eligible Eye): Treated (Non-Study Eye)" = "#E69F00",
+    "Bilateral (One Eligible Eye): Treated (Eligible Study Eye)" = "#D55E00",
+    "Bilateral (Two Eligible Eyes): Treated (Eligible Study Eye)" = "#009E73",
+    "Unilateral: Untreated (Non-Study Eye)" = "#56B4E9",
+    "Unilateral: Treated (Study Eye)" = "#0072B2"
+  )
+  
+  p <- plot_ly(
+    plot_datallva,
+    x = ~StudyDay,
+    y = ~MeanChange,
+    color = ~Cohort_1,
+    colors = cohort_colors,
+ 
+    type = "scatter",
+    mode = "lines+markers",
+    text = ~round(MeanChange, 1),
+    textposition = "top center",
+    hoverinfo = "text",
+    hovertext = ~HoverText,
+    
+    marker = list(size = 8)
+  )
+  
+  p <- p %>%
+    layout(
+      xaxis = list(title = "Study Day"),
+      yaxis = list(
+        title = "Mean Change from Baseline (Letters)",
+        zeroline = TRUE,
+        zerolinecolor = "#888888",
+        zerolinewidth = 1
+      ),
+      legend = list(orientation = "h", y = -0.3)
+    )
+ 
+p <- p %>% plotly::config(
+   displaylogo = FALSE,
+   modeBarButtonsToRemove = c("lasso2d", "select2d", "autoScale2d", "hoverClosestCartesian", "hoverCompareCartesian"),
+   toImageButtonOptions = list(
+     format = 'png',
+     filename = paste0( '_llva_', format(Sys.time(), "_%d%b%Y"))
+   ),
+   scrollZoom = FALSE,
+   modeBarButtonsToAdd = list(list(
+     name = "Toggle Scroll Zoom",
+     icon = list(
+       path = "M12 10a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm0 2a6 6 0 1 0-4.24-10.24A6 6 0 0 0 12 14zm8.5 8.5l-3.6-3.6a8 8 0 1 1 1.4-1.4l3.6 3.6a1 1 0 0 1-1.4 1.4z",
+       width = 32,
+       height = 32
+     ),
+     click = JS("
+          function(gd) {
+            gd._context.scrollZoom = !gd._context.scrollZoom;
+            Plotly.redraw(gd);
+          }
+        ")
+   ))
+ )
+ 
+})
+
+llva_export_data <- reactive({
+  filtered_datallva() %>%
+    select(
+      
+      `Participant ID` = subjectcode,
+      Site = sitecode,
+      Cohort,
+      Visit = visitid,
+      `Assessment Date` = completeddate,
+      StudyDay,
+      `Baseline OD LLVA` = Baseline_LLVA_OD,
+      `Baseline OS LLVA` = Baseline_LLVA_OS,
+      
+      `OD LLVA Letter Score` = LLVA_LetterScore_OD,
+      `OS LLVA Letter Score` = LLVA_LetterScore_OS,
+      
+      `OD Change LLVA` = Change_LLVA_OD,
+      `OS Change LLVA` = Change_LLVA_OS,
+      `OD Visual Acuity` = LLVA_Snellen_OD,
+      `OS Visual Acuity` = LLVA_Snellen_OS,
+      date_entry,
+      date_modified
+    )
+})
+
+
+
+output$llvaTable <- renderDT({
+
+  
+  datatable(
+    
+    
+    
+    llva_export_data <- llva_export_data() %>%
+      group_by(
+        `Participant ID`,
+        Site,
+        Cohort,
+        Visit,
+        `Assessment Date`,
+        StudyDay,
+        `Baseline OD LLVA`,
+        `Baseline OS LLVA`
+      ) %>%
+      summarise(
+        across(
+          everything(),
+          ~ {
+            tmp <- na.omit(.x)
+            if(length(tmp) == 0) NA
+            else dplyr::first(tmp)
+          }
+        ),
+        .groups = "drop"
+      )
+    
+    ,
+    options = list(
+      scrollX = TRUE,
+      pageLength = 25
+    )
+  )
+  
+})
+    
+    
+output$download_llva <- downloadHandler(
+  filename = function() {
+    paste0("llva_Data_", Sys.Date(), ".csv")
+  },
+  
+  content = function(file) {
+    llva_export_data <- llva_export_data() %>%
+      group_by(
+        `Participant ID`,
+        Site,
+        Cohort,
+        Visit,
+        `Assessment Date`,
+        StudyDay,
+        `Baseline OD LLVA`,
+        `Baseline OS LLVA`
+      ) %>%
+      summarise(
+        across(
+          everything(),
+          ~ {
+            tmp <- na.omit(.x)
+            if(length(tmp) == 0) NA
+            else dplyr::first(tmp)
+          }
+        ),
+        .groups = "drop"
+      )
+    write.csv(export_datallva, file, row.names = FALSE)
+  }
+)
+
+
+
+
+  
+})}

@@ -1,87 +1,81 @@
+mod_longitudinal_ui <- function(id, title_text = "Best-Corrected Visual Acuity (BCVA)") {
 
-
-
-
-mod_longitudinal_ui <- function(id, title_text) {
-  
   ns <- NS(id)
+
+  visit_choices <- if (is.factor(bcva_wide$visitid)) {
+    levels(droplevels(bcva_wide$visitid))
+  } else {
+    sort(unique(as.character(stats::na.omit(bcva_wide$visitid))))
+  }
+
+  studyday_choices <- as.character(sort(unique(stats::na.omit(bcva_wide$StudyDay))))
+
   tags$head(
     tags$style(HTML("
-    .card,
-    .box,
-    .card-body {
-      overflow: visible !important;
-    }
-  "))
+      .card,
+      .box,
+      .card-body {
+        overflow: visible !important;
+      }
+    "))
   )
-  
-  
+
   nav_panel(
-    
     title = title_text,
-    
-    
-    
+
     card(
       tags$head(
         tags$style(HTML("
-    .card,
-    .box,
-    .card-body {
-      overflow: visible !important;
-    }
-  "))
+          .card,
+          .box,
+          .card-body {
+            overflow: visible !important;
+          }
+        "))
       ),
-      
-      
-      
+
       card_header("Filter Controls"),
-      
-      
-      
+
       layout_columns(
-        
         selectInput(
           ns("site"),
           "Site:",
-          choices = c("All", unique(bcva$sitecode)),
+          choices  = c("All", sort(unique(stats::na.omit(bcva_wide$sitecode)))),
           selected = "All"
         ),
-        
+
         selectInput(
           ns("subject"),
           "Participant ID:",
-          choices = c("All", unique(bcva$subjectcode)),
+          choices  = c("All", sort(unique(stats::na.omit(bcva_wide$subjectcode)))),
           selected = "All"
         ),
-        
-   
-        
+
         selectInput(
           ns("cohort"),
           "Cohort:",
-          choices = c("All", unique(bcva$Cohort)),
+          choices  = c("All", unique(stats::na.omit(bcva_wide$cohort))),
           selected = "All"
         ),
-        
+
         selectInput(
           ns("visit"),
           "Visit:",
-          choices = c("All", sort(unique(as.character(bcva$visitid)))),
+          choices  = c("All", visit_choices),
           selected = "All"
         ),
-        
+
         selectInput(
           ns("studyday"),
           "Study Day:",
-          choices = c("All", sort(unique(bcva$StudyDay))),
+          choices  = c("All", studyday_choices),
           selected = "All"
         ),
-        
+
         div(
           checkboxInput(
             ns("improved10"),
-            "\u226510 Letter Improvement",
+            "\u2265 10 Letter Improvement",
             value = FALSE
           ),
           tags$i(
@@ -91,89 +85,50 @@ mod_longitudinal_ui <- function(id, title_text) {
             style = "margin-left: 5px; color: #5B2E90;"
           )
         ),
-        
+
         actionButton(
           ns("reset_filter"),
           "Reset Filters",
           class = "btn btn-secondary"
-        )
-        
-        
+        ),
+
+        textOutput(ns("refresh_time"))
       ),
-      textOutput(ns("refresh_time")),
-      
+
       br(),
-      
-      
-      
+
       card(
-        
-        
-        
         full_screen = TRUE,
-        
-        
-        
+
         card_header(
-          
           h3(title_text)
-          
         ),
-        
+
         plotlyOutput(
-          
           ns("bcvaPlot"),
-          
           height = "450px"
-          
         ),
-        
-        
-        
+
         br(),
-        
+
         downloadButton(
-          
           ns("download_bcva"),
-          
           label = tagList(icon("download"), "CSV"),
-          
           class = "btn-primary btn-sm",
-          
           style = "width: 125px;"
-          
-        )
-        ,
-        
+        ),
+
         DTOutput(
-          
-          ns("bcvaTable")   )
-        
+          ns("bcvaTable")
+        )
       ),
+
       br(),
-      
-      
-      
+
       div(
-        
-        style = "
-
-text-align: center;
-
-color: #666666;
-
-font-size: 12px;
-
-padding: 10px;
-
-width: 100%;
-
-",
-        
-        
-        
+        style = "text-align: center; color: #666666; font-size: 12px; padding: 10px; width: 100%;",
+        textOutput(ns("refresh_time_footer"))
       )
-      
-    ))
-  
+    )
+  )
 }

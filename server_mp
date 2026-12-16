@@ -1,0 +1,340 @@
+mod_longitudinal_server4 <- function(id, metric_label) {
+  moduleServer(id, function(input, output, session) {
+    
+    .empty_plot <- function(msg) {
+      if (exists("empty_mp_plot", mode = "function", inherits = TRUE)) {
+        return(get("empty_mp_plot", mode = "function", inherits = TRUE)(msg))
+      }
+      plotly::plot_ly() %>%
+        plotly::layout(
+          xaxis = list(visible = FALSE),
+          yaxis = list(visible = FALSE),
+          annotations = list(
+            list(
+              text      = msg,
+              x         = 0.5,
+              y         = 0.5,
+              xref      = "paper",
+              yref      = "paper",
+              showarrow = FALSE,
+              font      = list(size = 14, color = "#64748b")
+            )
+          )
+        )
+    }
+    
+    refreshdate <- refreshdate_raw %>%
+      filter(file_name == "MERIT_OE.csv") %>%
+      distinct()
+    
+    filtered_data <- reactive({
+      req(microperimetry)
+      dat <- microperimetry
+      if (isTRUE(input$improved7)) {
+        dat <- dat %>% filter(improved7_OD | improved7_OS)
+      }
+      if (input$sitemp != "All") {
+        dat <- dat %>% filter(sitecode == input$sitemp)
+      }
+      if (input$subjectmp != "All") {
+        dat <- dat %>% filter(subjectcode == input$subjectmp)
+      }
+      if (input$cohortmp != "All") {
+        dat <- dat %>% filter(cohort == input$cohortmp)
+      }
+      if (input$visitmp != "All") {
+        dat <- dat %>% filter(as.character(visitid) == as.character(input$visitmp))
+      }
+      if (input$studydaymp != "All") {
+        dat <- dat %>% filter(StudyDay == input$studydaymp)
+      }
+      dat
+    })
+    
+    filtered_data2 <- reactive({
+      req(microperimetry2)
+      dat <- microperimetry2
+      if (isTRUE(input$improved7)) {
+        dat <- dat %>% filter(improved7_OD | improved7_OS)
+      }
+      if (input$sitemp != "All") {
+        dat <- dat %>% filter(sitecode == input$sitemp)
+      }
+      if (input$subjectmp != "All") {
+        dat <- dat %>% filter(subjectcode == input$subjectmp)
+      }
+      if (input$cohortmp != "All") {
+        dat <- dat %>% filter(cohort == input$cohortmp)
+      }
+      if (input$visitmp != "All") {
+        dat <- dat %>% filter(as.character(visitid) == as.character(input$visitmp))
+      }
+      if (input$studydaymp != "All") {
+        dat <- dat %>% filter(StudyDay == input$studydaymp)
+      }
+      dat
+    })
+    
+    observeEvent(input$reset_filtermp, {
+      updateSelectInput(session, "sitemp", selected = "All")
+      updateSelectInput(session, "subjectmp", selected = "All")
+      updateSelectInput(session, "cohortmp", selected = "All")
+      updateSelectInput(session, "visitmp", selected = "All")
+      updateSelectInput(session, "studydaymp", selected = "All")
+      updateCheckboxInput(session, "improved7", value = FALSE)
+    })
+    
+    output$microperimetryPlot <- renderPlotly({
+      req(filtered_data2())
+      
+      target_assessment <- if (!is.null(input$mp_measure) &&
+                               input$mp_measure %in% c("MS", "MP - Mean sensitivity of preselected loci")) {
+        "MP - Mean sensitivity of preselected loci"
+      } else {
+        "MP - Average Threshold"
+      }
+      
+      y_axis_label <- if (target_assessment == "MP - Mean sensitivity of preselected loci") {
+        "Mean Change in Mean Sensitivity Across Qualifying Loci (dB)"
+      } else {
+        "Mean Change in Average Threshold (dB)"
+      }
+      
+      mp_dat <- filtered_data2() %>%
+        dplyr::filter(
+          assessment_name == target_assessment,
+          !is.na(StudyDay),
+          !is.na(Change)
+        )
+      
+      if (nrow(mp_dat) == 0L) {
+        return(.empty_plot("No data available for selected filters"))
+      }
+      
+      # Dynamic switch between Single-Participant eye lines vs Multi-Participant Treated/Untreated lines
+      n_participants <- dplyr::n_distinct(mp_dat$subjectcode)
+      is_single_participant <- (n_participants == 1L)
+      
+      plot_data <- mp_dat %>%
+        dplyr::mutate(
+          Plot_Group = if (is_single_participant) Single_Subj_Group else Multi_Subj_Group
+        ) %>%
+        dplyr::group_by(assessment_name, Plot_Group, StudyDay) %>%
+        dplyr::summarise(
+          Mean         = mean(Change, na.rm = TRUE),
+          n            = sum(!is.na(Change)),
+          Treated_Eyes = dplyr::first(Treated_Eyes),
+          .groups      = "drop"
+        ) %>%
+        dplyr::arrange(Plot_Group, StudyDay)
+      
+      # Exclude timepoints with N < 5 results in multi-participant views
+      if (!is_single_participant) {
+        plot_data <- plot_data %>% dplyr::filter(n >= 5L)
+        if (nrow(plot_data) == 0L) {
+          return(.empty_plot("No timepoints meet the minimum display threshold (N >= 5 results) for the selected filters"))
+        }
+      }
+      
+      group_palette <- c(
+        "Treated Eyes"   = "#0072B2",
+        "Untreated Eyes" = "#E69F00",
+        
+        # Unilateral single-participant lines (distinct colors for OD vs OS even in Unilateral Control)
+        "Unilateral: Treated OD"   = "#0072B2",
+        "Unilateral: Treated OS"   = "#D55E00",
+        "Unilateral: Untreated OD" = "#F4A6A6",
+        "Unilateral: Untreated OS" = "#009E73",
+        
+        # Bilateral (Two Eligible Eyes) single-participant lines
+        "Bilateral (Two Eligible Eyes): Treated OD"   = "#009E73",
+        "Bilateral (Two Eligible Eyes): Treated OS"   = "#0072B2",
+        "Bilateral (Two Eligible Eyes): Untreated OD" = "#64748B",
+        "Bilateral (Two Eligible Eyes): Untreated OS" = "#94A3B8",
+        "Bilateral (Two Eligible Eyes): OD"           = "#009E73",
+        "Bilateral (Two Eligible Eyes): OS"           = "#0072B2",
+        
+        # Bilateral (One Eligible Eye) — high-contrast colors when BOTH eyes are treated (Red-circled schematic box)
+        "Bilateral (One Eligible Eye): Treated (Eligible Study Eye) OD"   = "#0072B2",
+        "Bilateral (One Eligible Eye): Treated (Eligible Study Eye) OS"   = "#0072B2",
+        "Bilateral (One Eligible Eye): Treated (Non-Study Eye) OD"        = "#D55E00",
+        "Bilateral (One Eligible Eye): Treated (Non-Study Eye) OS"        = "#D55E00",
+        "Bilateral (One Eligible Eye): Untreated (Eligible Study Eye) OD" = "#475569",
+        "Bilateral (One Eligible Eye): Untreated (Eligible Study Eye) OS" = "#475569",
+        "Bilateral (One Eligible Eye): Untreated (Non-Study Eye) OD"      = "#94A3B8",
+        "Bilateral (One Eligible Eye): Untreated (Non-Study Eye) OS"      = "#94A3B8"
+      )
+      
+      groups_in_plot <- unique(plot_data$Plot_Group)
+      p <- plotly::plot_ly()
+      
+      for (idx in seq_along(groups_in_plot)) {
+        grp_name <- groups_in_plot[idx]
+        grp_df   <- plot_data %>% dplyr::filter(Plot_Group == grp_name)
+        grp_col  <- if (grp_name %in% names(group_palette)) unname(group_palette[grp_name]) else "#334155"
+        txt_pos  <- if (idx %% 2L == 1L) "top center" else "bottom center"
+        is_non_study <- grepl("\\(Non-Study Eye\\)", grp_name)
+        line_dash    <- if (is_single_participant && is_non_study) "dash" else "solid"
+        
+        p <- p %>%
+          plotly::add_trace(
+            data         = grp_df,
+            x            = ~StudyDay,
+            y            = ~Mean,
+            name         = grp_name,
+            type         = "scatter",
+            mode         = "lines+markers+text",
+            line         = list(color = grp_col, width = 2.4, dash = line_dash),
+            marker       = list(color = grp_col, size = 7),
+            text         = ~paste0("N=", n),
+            textposition = txt_pos,
+            textfont     = list(size = 10, color = grp_col),
+            hovertext    = ~paste0(
+              "<b>", grp_name, "</b>",
+              "<br><b>Assessment:</b> ", assessment_name,
+              if (is_single_participant) paste0("<br><b>Treated Eyes (eye_received_imp):</b> ", Treated_Eyes) else "",
+              "<br><b>Study Day:</b> ", StudyDay,
+              "<br><b>Mean Change:</b> ", sprintf("%.2f dB", Mean),
+              "<br><b>N:</b> ", n
+            ),
+            hoverinfo    = "text",
+            inherit      = FALSE
+          )
+      }
+      
+      p <- p %>%
+        plotly::layout(
+          title = list(
+            text = paste0("MP Measures Mean Change Over Time — ", target_assessment),
+            font = list(size = 15)
+          ),
+          xaxis = list(
+            title    = "Study Day",
+            zeroline = FALSE
+          ),
+          yaxis = list(
+            title         = y_axis_label,
+            zeroline      = TRUE,
+            zerolinecolor = "#94a3b8",
+            zerolinewidth = 1.2
+          ),
+          legend = list(
+            orientation = "h",
+            x           = 0.5,
+            xanchor     = "center",
+            y           = -0.22
+          ),
+          margin = list(t = 55, b = 85, l = 65, r = 25)
+        )
+      
+      p %>%
+        plotly::config(
+          displaylogo = FALSE,
+          modeBarButtonsToRemove = c(
+            "lasso2d",
+            "select2d",
+            "autoScale2d",
+            "hoverClosestCartesian",
+            "hoverCompareCartesian"
+          ),
+          toImageButtonOptions = list(
+            format   = "png",
+            filename = paste0("ATSXLRS6_MP_", format(Sys.time(), "%d%b%Y"))
+          )
+        )
+    })
+    
+    output$microperimetryTable <- renderDT({
+      req(filtered_data())
+
+      table_data <- filtered_data() %>%
+        select(
+          Site = sitecode,
+          `Participant ID` = subjectcode,
+          `Treatment Group` = treatment_group,
+          Cohort = cohort,
+          Visit = visitid,
+          `Assessment Date` = completeddate,
+          `Study Day` = StudyDay,
+          `Treated Eyes` = Treated_Eyes,
+          `ATI OD` = `MP - Average Threshold_OD/right`,
+          `ATI OS` = `MP - Average Threshold_OS/left`,
+          `Baseline ATI OD` = BaselineATI_OD,
+          `Baseline ATI OS` = BaselineATI_OS,
+          `Change ATI OD` = ChangeATI_OD,
+          `Change ATI OS` = ChangeATI_OS,
+          `Mean Sensitivity OD` = `MP - Mean sensitivity of preselected loci_OD/right`,
+          `Mean Sensitivity OS` = `MP - Mean sensitivity of preselected loci_OS/left`,
+          `Baseline Mean Sensitivity OD` = BaselineMeanSensitivity_OD,
+          `Baseline Mean Sensitivity OS` = BaselineMeanSensitivity_OS,
+          `Change Mean Sensitivity OD` = ChangeMeanSensitivity_OD,
+          `Change Mean Sensitivity OS` = ChangeMeanSensitivity_OS,
+          `Date Entry` = date_entry,
+          `Date Modified` = date_modified
+        ) %>%
+        mutate(
+          across(
+            where(is.numeric),
+            ~ round(.x, 2)
+          )
+        ) %>%
+        arrange(`Participant ID`, Visit)
+      
+      datatable(
+        table_data,
+        options = list(
+          scrollX = TRUE,
+          pageLength = 25,
+          autoWidth = TRUE
+        ),
+        rownames = FALSE
+      )
+    })
+    
+    output$download_microperimetry <- downloadHandler(
+      filename = function() {
+        paste0("ATSXLRS6_microperimetry_Data_", Sys.Date(), ".csv")
+      },
+      content = function(file) {
+        export_data <- filtered_data() %>%
+          select(
+            Site = sitecode,
+            `Participant ID` = subjectcode,
+            Cohort = cohort,
+            Visit = visitid,
+            `Assessment Date` = completeddate,
+            `Study Day` = StudyDay,
+            `Treated Eyes` = Treated_Eyes,
+            `ATI OD` = `MP - Average Threshold_OD/right`,
+            `ATI OS` = `MP - Average Threshold_OS/left`,
+            `Baseline ATI OD` = BaselineATI_OD,
+            `Baseline ATI OS` = BaselineATI_OS,
+            `Change ATI OD` = ChangeATI_OD,
+            `Change ATI OS` = ChangeATI_OS,
+            `Mean Sensitivity OD` = `MP - Mean sensitivity of preselected loci_OD/right`,
+            `Mean Sensitivity OS` = `MP - Mean sensitivity of preselected loci_OS/left`,
+            `Baseline Mean Sensitivity OD` = BaselineMeanSensitivity_OD,
+            `Baseline Mean Sensitivity OS` = BaselineMeanSensitivity_OS,
+            `Change Mean Sensitivity OD` = ChangeMeanSensitivity_OD,
+            `Change Mean Sensitivity OS` = ChangeMeanSensitivity_OS,
+            `Date Entry` = date_entry,
+            `Date Modified` = date_modified
+          ) %>%
+          mutate(
+            across(
+              where(is.numeric),
+              ~ round(.x, 2)
+            )
+          ) %>%
+          arrange(`Participant ID`, Visit)
+        
+        write.csv(export_data, file, row.names = FALSE)
+      }
+    )
+    
+    output$refresh_time4 <- renderText({
+      req(refreshdate)
+      paste("Date of Last Refresh:", refreshdate$date_of_last_refresh)
+    })
+  })
+}

@@ -43,6 +43,9 @@ mod_longitudinal_server <- function(id, metric_label = "BCVA") {
       if (isTRUE(input$improved10)) {
         dat <- dat %>% dplyr::filter(improved10_OD | improved10_OS)
       }
+      if (isTRUE(input$worsened15)) {
+        dat <- dat %>% dplyr::filter(worsened15_OD | worsened15_OS)
+      }
       if (!is.null(input$site) && input$site != "All") {
         dat <- dat %>% dplyr::filter(sitecode == input$site)
       }
@@ -69,6 +72,9 @@ mod_longitudinal_server <- function(id, metric_label = "BCVA") {
       if (isTRUE(input$improved10)) {
         dat <- dat %>% dplyr::filter(improved10_OD | improved10_OS)
       }
+      if (isTRUE(input$worsened15)) {
+        dat <- dat %>% dplyr::filter(worsened15_OD | worsened15_OS)
+      }
       if (!is.null(input$site) && input$site != "All") {
         dat <- dat %>% dplyr::filter(sitecode == input$site)
       }
@@ -94,6 +100,7 @@ mod_longitudinal_server <- function(id, metric_label = "BCVA") {
       updateSelectInput(session, "visit", selected = "All")
       updateSelectInput(session, "studyday", selected = "All")
       updateCheckboxInput(session, "improved10", value = FALSE)
+      updateCheckboxInput(session, "worsened15", value = FALSE)
     })
 
     output$bcvaPlot <- renderPlotly({
@@ -263,6 +270,7 @@ mod_longitudinal_server <- function(id, metric_label = "BCVA") {
           `Change OD BCVA` = Change_OD,
           `Change OS BCVA` = Change_OS,
           `>=10 Letter Improvement` = Improved_10_Flag,
+          `>=15 Letter Worsening` = Worsened_15_Flag,
           `BCVA Visual Acuity OD/Right`,
           `BCVA Visual Acuity OS/Left`,
           `BCVA Distance of Visual Acuity OD/Right`,
@@ -287,7 +295,8 @@ mod_longitudinal_server <- function(id, metric_label = "BCVA") {
         format_bcva_listing(filtered_dataw()),
         options = list(
           scrollX    = TRUE,
-          pageLength = 25,
+          pageLength = -1,
+          lengthMenu = list(c(-1, 25, 50, 100), c("All", "25", "50", "100")),
           autoWidth  = TRUE,
           columnDefs = list(
             list(targets = "_all", defaultContent = "")

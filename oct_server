@@ -1,496 +1,338 @@
-mod_longitudinal_server2<- function(id, metric_label) {
+mod_longitudinal_server2 <- function(id, metric_label = "OCT") {
   moduleServer(id, function(input, output, session) {
-    
- # Refresh date 
-   # refreshdate <- read_csv("./data/core_datarefresh.csv") %>% filter(file_name == "MERIT_OE.csv")
-    
 
-    refreshdate <- refreshdate_raw %>% filter(file_name == "MERIT_OE.csv") %>% distinct()
+    # Matches server_mp.R and OCT's multi-participant N >= 5 display threshold
+    # (Single-participant selections always display N >= 1 traces)
+    MIN_MULTI_SUBJ_N <- 5L
 
-    
- # Main filter block for datatable
+    .empty_plot <- function(msg) {
+      if (exists("empty_mp_plot", mode = "function", inherits = TRUE)) {
+        return(get("empty_mp_plot", mode = "function", inherits = TRUE)(msg))
+      }
+      plotly::plot_ly() %>%
+        plotly::layout(
+          xaxis = list(visible = FALSE),
+          yaxis = list(visible = FALSE),
+          annotations = list(
+            list(
+              text      = msg,
+              x         = 0.5,
+              y         = 0.5,
+              xref      = "paper",
+              yref      = "paper",
+              showarrow = FALSE,
+              font      = list(size = 14, color = "#64748b")
+            )
+          )
+        )
+    }
 
+    refresh_val <- if (exists("refreshdate_raw", inherits = TRUE) &&
+                       exists("extract_oct_refresh_date", mode = "function", inherits = TRUE)) {
+      extract_oct_refresh_date(get("refreshdate_raw", inherits = TRUE))
+    } else if (exists("oct_refresh_date", inherits = TRUE)) {
+      get("oct_refresh_date", inherits = TRUE)
+    } else {
+      "N/A"
+    }
+
+    # Wide reactive dataset (1 row per Participant x Visit) for DT Listing & CSV export
     filtered_dataoct <- reactive({
       req(oct)
       dat <- oct
 
-      if (isTRUE(input$improved10oct)) {
-        dat <- dat %>%
-          filter(improved10)
+      if (!is.null(input$siteoct) && input$siteoct != "All") {
+        dat <- dat %>% dplyr::filter(sitecode == input$siteoct)
       }
-      
-      if (input$siteoct != "All") {
-        dat <- dat %>% filter(Site == input$siteoct)
+      if (!is.null(input$subjectoct) && input$subjectoct != "All") {
+        dat <- dat %>% dplyr::filter(subjectcode == input$subjectoct)
       }
-      
-      if (input$subjectoct != "All") {
-        dat <- dat %>% filter(`Participant ID` == input$subjectoct)
+      if (!is.null(input$cohortoct) && input$cohortoct != "All") {
+        dat <- dat %>% dplyr::filter(cohort == input$cohortoct)
       }
-      
-
-      
-      if (input$cohortoct != "All") {
-        dat <- dat %>% filter(Cohort == input$cohortoct)
+      if (!is.null(input$visitoct) && input$visitoct != "All") {
+        dat <- dat %>% dplyr::filter(as.character(visitid) == as.character(input$visitoct))
       }
-      
-      if (input$visitoct != "All") {
-        dat <- dat %>% filter(Visit == input$visitoct)
+      if (!is.null(input$studydayoct) && input$studydayoct != "All") {
+        dat <- dat %>% dplyr::filter(!is.na(StudyDay) & as.character(StudyDay) == as.character(input$studydayoct))
       }
-      
-      if (input$studydayoct != "All") {
-        dat <- dat %>% filter(StudyDay == input$studydayoct)
-      }
-      
       dat
-      
     })
-    
-    # Main filter block for graph
-    
-    
+
+    # Long reactive dataset (1 row per Participant x Visit x Measure_Key x Eye) for OCT Time Trend Plot
     filtered_dataoct1 <- reactive({
-     
+      req(subjectassessmentcollectionsoct)
       dat <- subjectassessmentcollectionsoct
 
- 
-      
-      if (input$siteoct != "All") {
-        dat <- dat %>% filter(Site == input$siteoct)
+      if (!is.null(input$siteoct) && input$siteoct != "All") {
+        dat <- dat %>% dplyr::filter(sitecode == input$siteoct)
       }
-      
-      if (input$subjectoct != "All") {
-        dat <- dat %>% filter(`Participant ID` == input$subjectoct)
+      if (!is.null(input$subjectoct) && input$subjectoct != "All") {
+        dat <- dat %>% dplyr::filter(subjectcode == input$subjectoct)
       }
-      
- 
-      
-      if (input$cohortoct != "All") {
-        dat <- dat %>% filter(Cohort == input$cohortoct)
+      if (!is.null(input$cohortoct) && input$cohortoct != "All") {
+        dat <- dat %>% dplyr::filter(cohort == input$cohortoct)
       }
-      
-      if (input$visitoct != "All") {
-        dat <- dat %>% filter(Visit == input$visitoct)
+      if (!is.null(input$visitoct) && input$visitoct != "All") {
+        dat <- dat %>% dplyr::filter(as.character(visitid) == as.character(input$visitoct))
       }
-      
-      if (input$studydayoct != "All") {
-        dat <- dat %>% filter(StudyDay == input$studydayoct)
+      if (!is.null(input$studydayoct) && input$studydayoct != "All") {
+        dat <- dat %>% dplyr::filter(!is.na(StudyDay) & as.character(StudyDay) == as.character(input$studydayoct))
       }
-      
       dat
-      
     })
-    
-    # Resets for filters
 
-observeEvent(input$reset_filteroct, {
-  
-  updateSelectInput(session, "siteoct",
-                    selected = "All")
-  
-  updateSelectInput(session, "subjectoct",
-                    selected = "All")
-  
-  updateSelectInput(session, "treatment_groupoct",
-                    selected = "All")
-  
-  updateSelectInput(session, "cohortoct",
-                    selected = "All")
-  
-  updateSelectInput(session, "visitoct",
-                    selected = "All")
-  
-  updateSelectInput(session, "studydayoct",
-                    selected = "All")
-  
-  updateCheckboxInput(session, "improved10",
-                      value = FALSE)
-  
-})
+    observeEvent(input$reset_filteroct, {
+      updateSelectInput(session, "siteoct", selected = "All")
+      updateSelectInput(session, "subjectoct", selected = "All")
+      updateSelectInput(session, "cohortoct", selected = "All")
+      updateSelectInput(session, "visitoct", selected = "All")
+      updateSelectInput(session, "studydayoct", selected = "All")
+    })
 
+    output$octPlot <- renderPlotly({
+      req(filtered_dataoct1(), input$oct_measure)
 
-  
+      sel_key <- as.character(input$oct_measure)
+      meta_info <- if (exists("oct_measure_meta", inherits = TRUE) &&
+                       sel_key %in% names(oct_measure_meta)) {
+        oct_measure_meta[[sel_key]]
+      } else {
+        list(label = sel_key, unit = "", ascii_unit = "")
+      }
 
-# Main Graph
-
-
-output$octPlot <- renderPlotly({
-  
-  req(input$oct_measure)
-  
-  #Filter variable for graph
-  
-  selected_assessment <- oct_columns2[[input$oct_measure]]
-  
-
-  
-  
-
-    
-    plot_dataoct <- filtered_dataoct1() %>%
-  filter(
-    assessment_name %in% selected_assessment
-  ) %>%
-  mutate(
-    measure = suppressWarnings(as.numeric(as.character(measure)))
-  )%>%
-    
-    group_by(`Participant ID`, category) %>%
-      mutate(
-        Baseline = first(
-          measure[
-            Visit == "001A" &
-              !is.na(measure)
-          ]
-        ),
-        ChangeValue = measure - Baseline
-      ) %>%
-    
-    group_by(
-      `Participant ID`,
-      `Cohort_1`,
-      Visit,
-      StudyDay
-    ) %>%
-    
-    summarise(
-      ChangeValue = mean(ChangeValue, na.rm = TRUE),
-      .groups = "drop"
-    ) %>%
-    
-    group_by(
-      `Cohort_1`,
-      StudyDay
-    ) %>%
-    
-    summarise(
-      Visit = paste(unique(Visit), collapse = ", "),
-      MeanChange = mean(ChangeValue, na.rm = TRUE),
-      N = n_distinct(`Participant ID`),
-      .groups = "drop"
-    ) %>%
-    
-    #filter(N >= 5) %>%
-    # Hover text
-    mutate(
-      HoverText = paste0(
-        "<b>Cohort:</b> ", `Cohort_1`,
-        "<br><b>Visit:</b> ", Visit,
-        "<br><b>Study Day:</b> ", StudyDay,
-        "<br><b>Mean Change:</b> ", round(MeanChange, 3),
-        "<br><b>N Subjects:</b> ", N
-      )
-    )
-    
-    # Zero Data Default
-  
-  if (nrow(plot_dataoct) == 0) {
-    
-    return(
-      plotly_empty() %>%
-        layout(
-          annotations = list(
-            list(
-              text = paste(
-                "No data available for selected filters.",
-                "<br>At least 5 participants are required."
-              ),
-              showarrow = FALSE,
-              x = 0.5,
-              y = 0.5,
-              xref = "paper",
-              yref = "paper",
-              font = list(size = 16)
-            )
-          ),
-          xaxis = list(visible = FALSE),
-          yaxis = list(visible = FALSE)
+      oct_dat <- filtered_dataoct1() %>%
+        dplyr::filter(
+          Measure_Key == sel_key,
+          !is.na(StudyDay),
+          !is.na(Change)
         )
-    )
-  }
-    
-    #filter out screened participants
-    
-    plot_dataoct <- plot_dataoct %>%
-      filter(!is.na(Cohort_1))
-    cohort_colors <- c(
-      
-      "Bilateral (One Eligible Eye): Treated (Non-Study Eye)" = "#E69F00",
-      "Bilateral (One Eligible Eye): Treated (Eligible Study Eye)" = "#D55E00",
-      "Bilateral (Two Eligible Eyes): Treated (Eligible Study Eye)" = "#009E73",
-      "Unilateral: Untreated (Non-Study Eye)" = "#56B4E9",
-      "Unilateral: Treated (Study Eye)" = "#0072B2"
-    )
-  
- p <- plot_ly(
-    data = plot_dataoct,
-    x = ~StudyDay,
-    y = ~MeanChange,
-    color = ~`Cohort_1`,
-    colors = cohort_colors,
-    type = "scatter",
-    mode = "lines+markers+text",
-   # text = ~round(MeanChange, 3),
-  #  textposition = "top center",
-    hoverinfo = "text",
-    hovertext = ~HoverText
-  ) %>%
-    layout(
-      xaxis = list(
-        title = "Study Day",
-        tickmode = "array"
-      ),
-      yaxis = list(
-        title = "Mean Change From Baseline"
-      )
-    )
- 
- # remove excess buttons
- 
- p <- p %>%
-   plotly::config(
-     displaylogo = FALSE,
-     modeBarButtonsToRemove = c(
-       "lasso2d",
-       "select2d",
-       "autoScale2d",
-       "hoverClosestCartesian",
-       "hoverCompareCartesian"
-     ),
-     toImageButtonOptions = list(
-       format = "png",
-       filename = paste0("ATSXLRS6_OCT_",
-                         format(Sys.time(), "_%d%b%Y")
-       )
-     ),
-     scrollZoom = FALSE,
-     modeBarButtonsToAdd = list(
-       list(
-         name = "Toggle Scroll Zoom",
-         icon = list(
-           path = "M12 10a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm0 2a6 6 0 1 0-4.24-10.24A6 6 0 0 0 12 14zm8.5 8.5l-3.6-3.6a8 8 0 1 1 1.4-1.4l3.6 3.6a1 1 0 0 1-1.4 1.4z",
-           width = 32,
-           height = 32
-         ),
-         click = JS(
-           "function(gd) {
-              gd._context.scrollZoom = !gd._context.scrollZoom;
-              Plotly.redraw(gd);
-            }"
-         )
-       )
-     )
-   )
-})
 
+      if (nrow(oct_dat) == 0L) {
+        return(.empty_plot("No data available for selected filters"))
+      }
 
+      # Dynamic switch between Single-Participant eye lines vs Multi-Participant Treated/Untreated lines
+      n_participants <- dplyr::n_distinct(oct_dat$subjectcode)
+      is_single_participant <- (n_participants == 1L)
 
-output$octTable <- renderDT({
-  
-  req(input$oct_measure)
-  
-  #Filter columns for data table
-  
-  selected_cols <- oct_columns[[input$oct_measure]]
-  
-  #Organization of Data table
-  
-  table_data <- filtered_dataoct() %>%
-    select(
-      Site,
-      `Participant ID`,
-      
-      Cohort,
-      Visit,
-      `Assessment Date`,
-      `Study Day` = StudyDay,
-      
-      any_of(selected_cols),
-      
-      `OD/right_OCT - Interdigitation Zone Integrity CSF`,
-      `OS/left_OCT - Interdigitation Zone Integrity CSF`,
-      
-      `OD/right_OCT - Ellipsoid Zone Integrity center subfield`,
-      `OS/left_OCT - Ellipsoid Zone Integrity center subfield`,
-      
-      `OD/right_OCT - Vitreomacular traction`,
-      `OS/left_OCT - Vitreomacular traction`,
-      
-      `OD/right_OCT - Epiretinal Membrane`,
-      `OS/left_OCT - Epiretinal Membrane`,
-      
-      `OD/right_OCT - Retinoschisis`,
-      `OS/left_OCT - Retinoschisis`,
-      
-      `OD/right_OCT - RPE Atrophy`,
-      `OS/left_OCT - RPE Atrophy`,
-      
-      `OD/right_OCT - Macular OCT comments`,
-      `OS/left_OCT - Macular OCT comments`,
-      
-      `OD/right_OCT - Image quality`,
-      `OS/left_OCT - Image quality`,
-      
-      `Date Entry` = date_entry,
-      `Date Modified` = date_modified
-    )%>%
-    relocate(`Date Entry`, `Date Modified`, .after = last_col())
-  
-  # Clearing up subscripts
-  
-  table_data <- table_data %>%
-    rename_with(
-      ~ .x %>%
-        gsub("_", " ", .) %>%
-        gsub("OD/right", "OD ", .) %>%
-        gsub("/", " ", .) %>%
-        gsub("Thk", "Thickness", .) %>%
-        gsub("OS/left", "OS ", .)%>%
-        gsub("RPE Atrophy Area", "RPE Atrophy Area (mm2)", .)%>%
-        gsub("left", " ", .),
- 
-      everything()
-    ) %>%
-  distinct() %>%
-    
-    mutate(
-      across(
-        where(is.numeric),
-        ~ round(.x, 2)
-      )
-    ) 
-  
-  table_data <- table_data %>%
-    group_by(
-      Site,
-      `Participant ID`,
-      Cohort,
-      Visit,
-      `Assessment Date`,
-      `Study Day`
-    ) %>%
-    summarise(
-      across(
-        everything(),
-        ~ {
-          tmp <- na.omit(.x)
-          if(length(tmp) == 0) NA
-          else dplyr::first(tmp)
+      plot_data <- oct_dat %>%
+        dplyr::mutate(
+          Plot_Group = if (is_single_participant) Single_Subj_Group else Multi_Subj_Group
+        ) %>%
+        dplyr::group_by(Plot_Group, StudyDay) %>%
+        dplyr::summarise(
+          Mean         = mean(Change, na.rm = TRUE),
+          n            = sum(!is.na(Change)),
+          Visits       = paste(unique(as.character(visitid)), collapse = ", "),
+          Treated_Eyes = dplyr::first(Treated_Eyes),
+          .groups      = "drop"
+        ) %>%
+        dplyr::arrange(Plot_Group, StudyDay)
+
+      if (!is_single_participant && MIN_MULTI_SUBJ_N > 1L) {
+        plot_data <- plot_data %>% dplyr::filter(n >= MIN_MULTI_SUBJ_N)
+        if (nrow(plot_data) == 0L) {
+          return(.empty_plot(
+            paste0("No timepoints meet the minimum display threshold (N >= ", MIN_MULTI_SUBJ_N, " results) for the selected filters")
+          ))
         }
-      ),
-      .groups = "drop"
-    )
-  
-  
-  datatable(
-    table_data,
-    rownames = FALSE,
-    extensions = "Scroller",
-    options = list(
-      scrollX = TRUE,
-      scrollCollapse = TRUE,
-      autoWidth = TRUE,
-      pageLength = 25,
-      dom = "tip",
-      # Centering columns
-      columnDefs = list(
-        list(className = "dt-center", targets = "_all")
+      }
+
+      group_palette <- c(
+        "Treated Eyes"   = "#0072B2",
+        "Untreated Eyes" = "#E69F00",
+
+        # Unilateral single-participant lines
+        "Unilateral: Treated OD"   = "#0072B2",
+        "Unilateral: Treated OS"   = "#D55E00",
+        "Unilateral: Untreated OD" = "#F4A6A6",
+        "Unilateral: Untreated OS" = "#009E73",
+
+        # Bilateral (Two Eligible Eyes) single-participant lines
+        "Bilateral (Two Eligible Eyes): Treated OD"   = "#009E73",
+        "Bilateral (Two Eligible Eyes): Treated OS"   = "#0072B2",
+        "Bilateral (Two Eligible Eyes): Untreated OD" = "#64748B",
+        "Bilateral (Two Eligible Eyes): Untreated OS" = "#94A3B8",
+        "Bilateral (Two Eligible Eyes): OD"           = "#009E73",
+        "Bilateral (Two Eligible Eyes): OS"           = "#0072B2",
+
+        # Bilateral (One Eligible Eye) single-participant lines
+        "Bilateral (One Eligible Eye): Treated (Eligible Study Eye) OD"   = "#0072B2",
+        "Bilateral (One Eligible Eye): Treated (Eligible Study Eye) OS"   = "#0072B2",
+        "Bilateral (One Eligible Eye): Treated (Non-Study Eye) OD"        = "#D55E00",
+        "Bilateral (One Eligible Eye): Treated (Non-Study Eye) OS"        = "#D55E00",
+        "Bilateral (One Eligible Eye): Untreated (Eligible Study Eye) OD" = "#475569",
+        "Bilateral (One Eligible Eye): Untreated (Eligible Study Eye) OS" = "#475569",
+        "Bilateral (One Eligible Eye): Untreated (Non-Study Eye) OD"      = "#94A3B8",
+        "Bilateral (One Eligible Eye): Untreated (Non-Study Eye) OS"      = "#94A3B8"
       )
-    )
-  )
-  
-})
 
+      unit_suffix  <- if (nzchar(meta_info$unit)) paste0(" (", meta_info$unit, ")") else ""
+      hover_unit   <- if (nzchar(meta_info$unit)) paste0(" ", meta_info$unit) else ""
+      y_axis_label <- paste0("Mean Change in ", meta_info$label, " from Baseline", unit_suffix)
 
-# exterior download to ensure full download file
+      groups_in_plot <- unique(plot_data$Plot_Group)
+      p <- plotly::plot_ly()
 
-output$download_oct <- downloadHandler(
-  filename = function() {
-    paste0("ATSXLRS6_OCT_", Sys.Date(), ".csv")
-  },
-  
-  content = function(file) {
-    
-    selected_cols <- oct_columns[[input$oct_measure]]
-    
-    export_dataoct <- filtered_dataoct() %>%
-      
-      select(
-        Site,
-        `Participant ID`,
-        
-        Cohort,
-        Visit,
-        `Assessment Date`,
-        `Study Day` = StudyDay,
-        
-        any_of(selected_cols),
-        
-        `OD/right_OCT - Interdigitation Zone Integrity CSF`,
-        `OS/left_OCT - Interdigitation Zone Integrity CSF`,
-        
-        `OD/right_OCT - Ellipsoid Zone Integrity center subfield`,
-        `OS/left_OCT - Ellipsoid Zone Integrity center subfield`,
-        
-        `OD/right_OCT - Vitreomacular traction`,
-        `OS/left_OCT - Vitreomacular traction`,
-        
-        `OD/right_OCT - Epiretinal Membrane`,
-        `OS/left_OCT - Epiretinal Membrane`,
-        
-        `OD/right_OCT - Retinoschisis`,
-        `OS/left_OCT - Retinoschisis`,
-        
-        `OD/right_OCT - RPE Atrophy`,
-        `OS/left_OCT - RPE Atrophy`,
-        
-        `Date Entry` = date_entry,
-        `Date Modified` = date_modified
-      )%>%
-      relocate(`Date Entry`, `Date Modified`, .after = last_col())%>%
-      rename_with(
-        ~ gsub("OS", "OS/",
-               gsub("OD", "OD/",
-                    gsub("_", " ", .x))),
-        everything()
-      ) %>%
-      distinct()
-    
-    export_dataoct <- export_dataoct %>%
-      group_by(
-        Site,
-        `Participant ID`,
-        Cohort,
-        Visit,
-        `Assessment Date`,
-        `Study Day`
-      ) %>%
-      summarise(
-        across(
-          everything(),
-          ~ {
-            tmp <- na.omit(.x)
-            if(length(tmp) == 0) NA
-            else dplyr::first(tmp)
-          }
+      for (idx in seq_along(groups_in_plot)) {
+        grp_name     <- groups_in_plot[idx]
+        grp_df       <- plot_data %>% dplyr::filter(Plot_Group == grp_name)
+        grp_col      <- if (grp_name %in% names(group_palette)) unname(group_palette[grp_name]) else "#334155"
+        txt_pos      <- if (idx %% 2L == 1L) "top center" else "bottom center"
+        is_non_study <- grepl("\\(Non-Study Eye\\)", grp_name)
+        line_dash    <- if (is_single_participant && is_non_study) "dash" else "solid"
+
+        p <- p %>%
+          plotly::add_trace(
+            data         = grp_df,
+            x            = ~StudyDay,
+            y            = ~Mean,
+            name         = grp_name,
+            type         = "scatter",
+            mode         = "lines+markers+text",
+            line         = list(color = grp_col, width = 2.4, dash = line_dash),
+            marker       = list(color = grp_col, size = 7),
+            text         = ~paste0("N=", n),
+            textposition = txt_pos,
+            textfont     = list(size = 10, color = grp_col),
+            hovertext    = ~paste0(
+              "<b>", grp_name, "</b>",
+              "<br><b>OCT Measure:</b> ", meta_info$label,
+              if (is_single_participant) paste0("<br><b>Treated Eyes (eye_received_imp):</b> ", Treated_Eyes) else "",
+              "<br><b>Visit(s):</b> ", Visits,
+              "<br><b>Study Day:</b> ", StudyDay,
+              "<br><b>Mean Change:</b> ", sprintf("%.2f%s", Mean, hover_unit),
+              "<br><b>N:</b> ", n
+            ),
+            hoverinfo    = "text",
+            inherit      = FALSE
+          )
+      }
+
+      p <- p %>%
+        plotly::layout(
+          title = list(
+            text = paste0("OCT Mean Change Over Time — ", meta_info$label),
+            font = list(size = 15)
+          ),
+          xaxis = list(
+            title    = "Study Day",
+            zeroline = FALSE
+          ),
+          yaxis = list(
+            title         = y_axis_label,
+            zeroline      = TRUE,
+            zerolinecolor = "#94a3b8",
+            zerolinewidth = 1.2
+          ),
+          legend = list(
+            orientation = "h",
+            x           = 0.5,
+            xanchor     = "center",
+            y           = -0.22
+          ),
+          margin = list(t = 55, b = 85, l = 65, r = 25)
+        )
+
+      p %>%
+        plotly::config(
+          displaylogo = FALSE,
+          modeBarButtonsToRemove = c(
+            "lasso2d",
+            "select2d",
+            "autoScale2d",
+            "hoverClosestCartesian",
+            "hoverCompareCartesian"
+          ),
+          toImageButtonOptions = list(
+            format   = "png",
+            filename = paste0("ATSXLRS6_OCT_", format(Sys.time(), "%d%b%Y"))
+          )
+        )
+    })
+
+    clean_oct_header <- function(nms) {
+      out <- sub("^OD/right_", "OD ", nms)
+      out <- sub("^OS/left_",  "OS ", out)
+      out <- gsub("_", " ", out, fixed = TRUE)
+      out <- gsub("\\bThk\\b", "Thickness", out)
+      out <- dplyr::if_else(
+        grepl("(RPE Atrophy Area|EZ Loss Area)$", out),
+        paste0(out, " (mm2)"),
+        dplyr::if_else(grepl("Thickness$", out), paste0(out, " (um)"), out)
+      )
+      trimws(gsub("\\s{2,}", " ", out))
+    }
+
+    format_oct_listing <- function(df, selected_measure) {
+      selected_cols <- oct_columns[[selected_measure]]
+
+      out <- df %>%
+        dplyr::select(
+          Site = sitecode,
+          `Participant ID` = subjectcode,
+          `Treatment Group` = treatment_group,
+          Cohort = cohort,
+          Visit = visitid,
+          `Assessment Date` = completeddate,
+          `Study Day` = StudyDay,
+          `Treated Eyes` = Treated_Eyes,
+          dplyr::any_of(selected_cols),
+          dplyr::any_of(oct_qual_wide_cols),
+          `Date Entry` = date_entry,
+          `Date Modified` = date_modified,
+          `Last Refresh Date` = Last_Refresh_Date
+        ) %>%
+        dplyr::mutate(
+          dplyr::across(
+            where(is.numeric),
+            ~ round(.x, 2)
+          )
+        ) %>%
+        dplyr::arrange(`Participant ID`, Visit)
+
+      target_idx <- which(names(out) %in% c(selected_cols, oct_qual_wide_cols))
+      if (length(target_idx) > 0L) {
+        names(out)[target_idx] <- clean_oct_header(names(out)[target_idx])
+      }
+      out
+    }
+
+    output$octTable <- renderDT({
+      req(filtered_dataoct(), input$oct_measure)
+
+      datatable(
+        format_oct_listing(filtered_dataoct(), input$oct_measure),
+        options = list(
+          scrollX    = TRUE,
+          pageLength = 25,
+          autoWidth  = TRUE,
+          columnDefs = list(
+            list(className = "dt-center", targets = "_all", defaultContent = "")
+          )
         ),
-        .groups = "drop"
+        rownames = FALSE
       )
-    
-    
-    write.csv(export_dataoct, file, row.names = FALSE)
-  }
-)
+    })
 
-#Date refresh data
+    output$download_oct <- downloadHandler(
+      filename = function() {
+        paste0("ATSXLRS6_OCT_Data_", Sys.Date(), ".csv")
+      },
+      content = function(file) {
+        req(input$oct_measure)
+        export_dataoct <- format_oct_listing(filtered_dataoct(), input$oct_measure)
+        write.csv(export_dataoct, file, row.names = FALSE, na = "")
+      }
+    )
 
-output$refresh_time2 <- renderText({
-  
-  paste("Date of Last Refresh:", refreshdate$date_of_last_refresh)
-  
-})
+    output$refresh_time2 <- renderText({
+      paste("Date of Last Refresh:", refresh_val)
+    })
 
-
-
-
-  
-})}
+    output$refresh_time2_footer <- renderText({
+      paste("Date of Last Refresh (MERIT_OE):", refresh_val)
+    })
+  })
+}

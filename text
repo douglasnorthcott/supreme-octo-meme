@@ -1,0 +1,203 @@
+The BCVA Interactive Web Report for the ATSN-201-1 Study will include the following:
+
+CG 07DEC2026: Updates to specifications associated with sponsor request to change presentation of treated eye shown in blue font. 
+
+The following variables will be used to define Cohort and which eyes are treated:
+
+Cohort will be defined via core_subjectassessmentcollections.cohort
+
+Treatment group (used in determining whether eyes treated or untreated) will be defined via core_subjects_rshiny.treatmentarmcode
+
+Identification of study eye for Unilateral cohort and Bilateral cohort with one study eye will be defined via core_subjectassessmentcollections.cohort
+
+Indication of whether a given eye (OD or OS) has received surgery will be defined via SUR.SURWEYER via core_subject_profile.eye_received_imp which is defined as:
+
+N/A for participants without surgery in either eye (No OD/OS entry in table for subject)
+
+OD for participants with surgery in OD eye only
+
+OS for participants with surgery in OS eye only
+
+OU for participants who have had surgery in both eyes (2 total rows in data: 1 OD eye entry and 1 OS eye entry in the table for subject)
+
+Report Title: Best-Corrected Visual Acuity (BCVA)
+
+Figure: 
+
+Time trend plot summarizing BCVA Mean Change Over Time:
+
+X axis will present study day as defined based on difference between calendar date of assessment and study day 0
+
+Y axis will present mean change in BCVA over time 
+
+Data will be grouped by
+
+Eye, if a single participant is displayed per filter selections with labeling as below. [Treated/Untreated] will be replaced with whether the applicable eye has had surgery and [OD/OS] will be replaced with the eye being summarized:
+
+Unilateral group: Treated (study eye) vs untreated (non-study eye) label as Unilateral: [Treated/Untreated] [OD/OS] and Unilateral: [Treated/Untreated] [OD/OS] where [OD/OS] is input with applicable eye that is treated or untreated
+
+Bilaterial group where both eyes were eligible: Indicate both eyes as “Treated (eligible study eye)” label as Bilateral (Two Eligible Eyes): [Treated/Untreated] [OD/OS] and Bilateral (Two Eligible Eyes): [Treated/Untreated] [OD/OS] where [OD/OS] is input with applicable eye that is summarized in the specific trend line 
+
+Bilateral group where one eye was eligible: Treated (eligible study eye) vs Treated (non-study eye) label as Bilateral (One Eligible Eye): [Treated/Untreated] (Eligible Study Eye) [OD/OS] and Bilateral (One Eligible Eye): [Treated/Untreated] (Non-Study Eye) [OD/OS] where [OD/OS] is input with applicable eye that is an eligible study eye or not 
+
+All treated eyes vs. all non-treated eyes if more than one participant is displayed per filter selections. 
+
+Data grouped under Treated Eyes trendline will include:
+
+Unilateral ATSN-201 participants: treated eye
+
+Bilateral ATSN-201 participants: both eyes (if both surgeries completed); one eye with surgery if only one surgery completed)
+
+Data grouped under Untreated Eyes trendline will include: 
+
+Unilateral ATSN-201 participants: untreated eye
+
+Unilateral control participants: both eyes
+
+Bilateral control participants: both eyes 
+
+Bilateral ATSN-201 participants: one eye with no surgery if only one surgery completed; two eyes if no surgery completed
+
+N at each timepoint will be presented
+
+Treatment group will not be presented 
+
+Filters:
+
+The following filters will be provided:
+
+Participant ID
+
+Site (SITE) 
+
+Cohort [Unilateral Administration Group vs. Bilateral Administration Group (One Eligible Study Eye) vs. Bilateral Administration Group (Two Eligible Study Eyes)] 
+
+Visit (VISNO) 
+
+Study Day of Assessment Date 
+
+Binary flag if participant experienced >=10 letter improvement at any timepoint compared to baseline
+
+ 
+
+Listings:
+
+The following variables will be presented in the listing:
+
+Participant ID
+
+Site (SITE) 
+
+Treatment Group
+
+Cohort [Unilateral Administration Group vs. Bilateral Administration Group (One Eligible Study Eye) vs. Bilateral Administration Group (Two Eligible Study Eyes)] 
+
+Treated Eye(s) which will be populated as:
+
+N/A for participants without surgery in either eye
+
+OD for participants with surgery in OD eye only
+
+OS for participants with surgery in OS eye only
+
+OU for participants who have had surgery in both eyes
+
+Date of Last Dataset Refresh for VA1 Dataset 
+
+Visit (VISNO) 
+
+Assessment Date (VA1ASSDT) 
+
+Study Day of Assessment Date as defined based on difference between calendar date of assessment and study day 0
+
+Baseline BCVA letter score for each eye (VA1ODSUM, VA1OSSUM at baseline visit) 
+
+Current BCVA letter score for each eye (VA1ODSUM, VA1OSSUM at current visit) 
+
+Change in BCVA letter score compared to baseline for each eye 
+
+Binary flag if participant experienced >=10 letter improvement at any timepoint compared to baseline 
+
+Visual acuity for each eye (VA1ODZE1, VA1OSZE1) 
+
+Distance if visual acuity is count fingers for each eye (VA1ODDIS, VA1OSDIS) 
+
+Date entry date (ZZENTDAT) 
+
+Data modification date (ZZMODDAT)
+
+Footer will be included presenting last update date for the specific dataset
+
+Pre-Conditions
+
+
+The following data variables will be made available via the data layer
+• Participant ID (PATID)
+• Site (SITE)
+• Treatment Group
+• Cohort [Unilateral Administration Group vs. Bilateral Administration Group (One Eligible Study Eye) vs. Bilateral Administration Group (Two Eligible Study Eyes)]
+• Treated Eye(s)
+• Date of Last Dataset Refresh for VA1 Dataset
+• Visit (VISNO)
+• Assessment Date (VA1ASSDT)
+• Study Day of Assessment Date
+• Baseline BCVA letter score for each eye (VA1ODSUM, VA1OSSUM at baseline visit)
+• Current BCVA letter score for each eye (VA1ODSUM, VA1OSSUM at current visit)
+• Change in BCVA letter score compared to baseline for each eye
+• Binary flag if participant experienced >=10 letter improvement at any timepoint compared to baseline
+• Visual acuity for each eye (VA1ODZE1, VA1OSZE1)
+• Distance if visual acuity is count fingers for each eye (VA1ODDIS, VA1OSDIS)
+• Date entry date (ZZENTDAT)
+• Data modification date (ZZMODDAT)
+Acceptance Criteria
+
+
+Report Title: Best-Corrected Visual Acuity (BCVA)
+
+Time Trend Plot (BCVA Mean Change Over Time)
+
+AC 2.1 — Axis Configuration:
+
+X-Axis: Study Day of assessment.
+
+Y-Axis: Mean change in BCVA letter score from baseline.
+
+AC 2.2 — Treatment Group Masking: Treatment group will be shown for individual participants. Summaries by treatment group will not be presented.
+
+AC 2.3 — Eye Categorization & Labeling:
+
+Single Participant: Updated labels for Unilateral, Bilateral (Two Eligible Eyes), and Bilateral (One Eligible Eye) groups to include eye designations ([OD/OS]).
+
+Multiple Participants: Defined trendline logic grouping treated vs. untreated eyes based on cohort and surgical status.
+
+AC 2.4 — Sample Size ($N$) Display: The sample size ($N$) must be displayed at each timepoint plotted on the graph.
+
+3. Interactive Filter Panel
+AC 3.1 — Available Filters: Users must be able to filter the report by any combination of:
+
+Participant ID (PATID)
+
+Site (SITE)
+
+Cohort (Unilateral Administration / Bilateral - One Eligible Study Eye / Bilateral - Two Eligible Study Eyes)
+
+Visit (VISNO)
+
+Study Day of Assessment Date
+
+Binary Flag ($\ge 10$ letter improvement at any timepoint vs. baseline: Yes/No)
+
+AC 3.2 — Reactive Updates: Applying or clearing any filter must dynamically recalculate and refresh:
+
+Plot data points and trend lines
+
+Sample sizes ($N$) per timepoint
+
+Data Listing rows
+
+4. Data Listings Table
+AC 4.1 — Listing Columns: The listing table must render and correctly format all required variables:
+
+AC 4.2 — Empty/Null Handling: Where visual acuity is not "Count Fingers", the corresponding distance fields (VA1ODDIS, VA1OSDIS) should handle non-applicable values cleanly without throwing UI errors. Similar implementation should be implemented for any other missing variables. 
+
+Footer Metadata: The report footer must dynamically display the last update / refresh date for the specific VA1 dataset.

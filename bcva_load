@@ -1,7 +1,7 @@
 # ==============================================================================
 # bcva_load.R
 # BCVA Longitudinal Data Pipeline (Long `bcva` & Wide `bcva_wide`)
-# Aligned with load_data_mp.R and ATSN-201-1 BCVA Specifications (CG 07DEC2026)
+# Aligned with load_data_mp.R and ATSN-201-1 BCVA Specifications (CG 07DEC2026 & CG 16DEC2026)
 # ==============================================================================
 
 # Set to TRUE only if Month 12 (013A/013B) should also be excluded from BCVA as in MP
@@ -508,14 +508,21 @@ bcva <- bcva_long_joined %>%
     Result   = letter_score_num,
     Change   = letter_score_num - Baseline
   ) %>%
-  # Compute Participant-Level >=10 Letter Improvement Responder Flag across valid visits
+  # Compute Participant-Level >=10 Letter Improvement & >=15 Letter Worsening Responder Flags across valid visits
   dplyr::group_by(subjectcode) %>%
   dplyr::mutate(
     improved10_OD    = any(Eye == "OD" & !is.na(Change) & Change >= 10),
     improved10_OS    = any(Eye == "OS" & !is.na(Change) & Change >= 10),
     improved10_any   = improved10_OD | improved10_OS,
     improved10       = improved10_any,
-    Improved_10_Flag = dplyr::if_else(improved10_any, "Yes", "No", missing = "No")
+    Improved_10_Flag = dplyr::if_else(improved10_any, "Yes", "No", missing = "No"),
+
+    # CG 16DEC2026: >=15 letter worsening at any timepoint compared to baseline
+    worsened15_OD    = any(Eye == "OD" & !is.na(Change) & Change <= -15),
+    worsened15_OS    = any(Eye == "OS" & !is.na(Change) & Change <= -15),
+    worsened15_any   = worsened15_OD | worsened15_OS,
+    worsened15       = worsened15_any,
+    Worsened_15_Flag = dplyr::if_else(worsened15_any, "Yes", "No", missing = "No")
   ) %>%
   dplyr::ungroup() %>%
   dplyr::mutate(
@@ -585,6 +592,13 @@ bcva_wide <- bcva %>%
     improved10_any    = any(improved10_any, na.rm = TRUE),
     improved10        = any(improved10_any, na.rm = TRUE),
     Improved_10_Flag  = first_non_na_chr(Improved_10_Flag),
+
+    worsened15_OD     = any(worsened15_OD, na.rm = TRUE),
+    worsened15_OS     = any(worsened15_OS, na.rm = TRUE),
+    worsened15_any    = any(worsened15_any, na.rm = TRUE),
+    worsened15        = any(worsened15_any, na.rm = TRUE),
+    Worsened_15_Flag  = first_non_na_chr(Worsened_15_Flag),
+
     Last_Refresh_Date = first_non_na_chr(Last_Refresh_Date),
     date_entry        = first_non_na_chr(date_entry),
     date_modified     = last_non_na_chr(date_modified),

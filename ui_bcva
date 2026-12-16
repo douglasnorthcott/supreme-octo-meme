@@ -1,0 +1,179 @@
+
+
+
+
+mod_longitudinal_ui <- function(id, title_text) {
+  
+  ns <- NS(id)
+  tags$head(
+    tags$style(HTML("
+    .card,
+    .box,
+    .card-body {
+      overflow: visible !important;
+    }
+  "))
+  )
+  
+  
+  nav_panel(
+    
+    title = title_text,
+    
+    
+    
+    card(
+      tags$head(
+        tags$style(HTML("
+    .card,
+    .box,
+    .card-body {
+      overflow: visible !important;
+    }
+  "))
+      ),
+      
+      
+      
+      card_header("Filter Controls"),
+      
+      
+      
+      layout_columns(
+        
+        selectInput(
+          ns("site"),
+          "Site:",
+          choices = c("All", unique(bcva$sitecode)),
+          selected = "All"
+        ),
+        
+        selectInput(
+          ns("subject"),
+          "Participant ID:",
+          choices = c("All", unique(bcva$subjectcode)),
+          selected = "All"
+        ),
+        
+   
+        
+        selectInput(
+          ns("cohort"),
+          "Cohort:",
+          choices = c("All", unique(bcva$Cohort)),
+          selected = "All"
+        ),
+        
+        selectInput(
+          ns("visit"),
+          "Visit:",
+          choices = c("All", sort(unique(as.character(bcva$visitid)))),
+          selected = "All"
+        ),
+        
+        selectInput(
+          ns("studyday"),
+          "Study Day:",
+          choices = c("All", sort(unique(bcva$StudyDay))),
+          selected = "All"
+        ),
+        
+        div(
+          checkboxInput(
+            ns("improved10"),
+            "\u226510 Letter Improvement",
+            value = FALSE
+          ),
+          tags$i(
+            class = "fas fa-info-circle",
+            title = "Filters to participants who experienced \u226510 letter improvement in BCVA at any timepoint compared with baseline.",
+            `data-bs-toggle` = "tooltip",
+            style = "margin-left: 5px; color: #5B2E90;"
+          )
+        ),
+        
+        actionButton(
+          ns("reset_filter"),
+          "Reset Filters",
+          class = "btn btn-secondary"
+        )
+        
+        
+      ),
+      textOutput(ns("refresh_time")),
+      
+      br(),
+      
+      
+      
+      card(
+        
+        
+        
+        full_screen = TRUE,
+        
+        
+        
+        card_header(
+          
+          h3(title_text)
+          
+        ),
+        
+        plotlyOutput(
+          
+          ns("bcvaPlot"),
+          
+          height = "450px"
+          
+        ),
+        
+        
+        
+        br(),
+        
+        downloadButton(
+          
+          ns("download_bcva"),
+          
+          label = tagList(icon("download"), "CSV"),
+          
+          class = "btn-primary btn-sm",
+          
+          style = "width: 125px;"
+          
+        )
+        ,
+        
+        DTOutput(
+          
+          ns("bcvaTable")   )
+        
+      ),
+      br(),
+      
+      
+      
+      div(
+        
+        style = "
+
+text-align: center;
+
+color: #666666;
+
+font-size: 12px;
+
+padding: 10px;
+
+width: 100%;
+
+",
+        
+        
+        
+      )
+      
+    ))
+  
+}

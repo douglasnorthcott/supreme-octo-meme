@@ -3,189 +3,155 @@
 
 
 
-mod_longitudinal_ui2 <- function(id, title_text) {
-  
+mod_longitudinal_ui2 <- function(id, title_text = "Optical Coherence Tomography (OCT)") {
+
   ns <- NS(id)
+
+  visit_choices <- if (is.factor(oct$visitid)) {
+    levels(droplevels(oct$visitid))
+  } else {
+    sort(unique(as.character(stats::na.omit(oct$visitid))))
+  }
+
+  studyday_choices <- as.character(sort(unique(stats::na.omit(oct$StudyDay))))
+
   tags$head(
     tags$style(HTML("
-    .card,
-    .box,
-    .card-body {
-      overflow: visible !important;
-    }
-  "))
+      .card,
+      .box,
+      .card-body {
+        overflow: visible !important;
+      }
+      table.dataTable thead th.dt-wrap {
+        width: 6ch !important;
+        max-width: 6ch !important;
+        white-space: normal !important;
+        word-break: break-word;
+        overflow-wrap: break-word;
+        text-align: center;
+      }
+    "))
   )
-  
-  
+
   nav_panel(
-    
     title = title_text,
-    
-    
-    
+
     card(
       tags$head(
         tags$style(HTML("
-    .card,
-    .box,
-    .card-body {
-      overflow: visible !important;
-    }
-  "))
+          .card,
+          .box,
+          .card-body {
+            overflow: visible !important;
+          }
+          table.dataTable thead th.dt-wrap {
+            width: 6ch !important;
+            max-width: 6ch !important;
+            white-space: normal !important;
+            word-break: break-word;
+            overflow-wrap: break-word;
+            text-align: center;
+          }
+        "))
       ),
-      tags$head(
-        tags$style(HTML("
-    table.dataTable thead th.dt-wrap {
-      width: 6ch !important;
-      max-width: 6ch !important;
-      white-space: normal !important;
-      word-break: break-word;
-      overflow-wrap: break-word;
-      text-align: center;
-    }
-  "))
-      ),
-      
-      
-      
+
       card_header("Filter Controls"),
-      
-      
-      
+
       layout_columns(
-        
         selectInput(
           ns("siteoct"),
           "Site:",
-          choices = c("All", unique(oct$Site)),
+          choices  = c("All", sort(unique(stats::na.omit(oct$sitecode)))),
           selected = "All"
         ),
-        
+
         selectInput(
           ns("subjectoct"),
           "Participant ID:",
-        choices = c("All", unique(oct$`Participant ID`)),
+          choices  = c("All", sort(unique(stats::na.omit(oct$subjectcode)))),
           selected = "All"
         ),
+
         selectInput(
           ns("oct_measure"),
-          "OCT Change Measure",
+          "OCT Change Measure:",
           choices = c(
-            "EZ Loss Area" =
-              "EZ_Loss_Area",
-            
-            "PROS Average Inner Thickness" =
-              "PROS_Inner_Thickness",
-            
-            "PROS Average Total Thickness" =
-              "PROS_Average_Total_Thickness",
-            
-            "PROS Center Subfield Thickness" =
-              "PROS_Center_Subfield_Thk",
-            
-            "Retinal Average Inner Thickness" =
-              "Retinal_Average_Inner_Thickness",
-            
-            "Retinal Average Total Thickness" =
-              "Retinal_Average_Total_Thickness",
-            
-            "Retinal Center Subfield Thickness" =
-              "Retinal_Center_Subfield_Thk",
-            
-            "RPE Atrophy Area" =
-              "RPE_Atrophy_Area"
-          )
+            "EZ Loss Area"                      = "EZ_Loss_Area",
+            "PROS Average Inner Thickness"      = "PROS_Inner_Thickness",
+            "PROS Average Total Thickness"      = "PROS_Average_Total_Thickness",
+            "PROS Center Subfield Thickness"    = "PROS_Center_Subfield_Thk",
+            "Retinal Average Inner Thickness"   = "Retinal_Average_Inner_Thickness",
+            "Retinal Average Total Thickness"   = "Retinal_Average_Total_Thickness",
+            "Retinal Center Subfield Thickness" = "Retinal_Center_Subfield_Thk",
+            "RPE Atrophy Area"                  = "RPE_Atrophy_Area"
+          ),
+          selected = "EZ_Loss_Area"
         ),
-        
-        # selectInput(
-        #   ns("treatment_groupoct"),
-        #   "Treatment Group:",
-        #   choices = c("All", unique(oct$`Treatment Group`)),
-        #   selected = "All"
-        # ),
-        
+
         selectInput(
           ns("cohortoct"),
           "Cohort:",
-          choices = c("All", unique(oct$Cohort)),
+          choices  = c("All", unique(stats::na.omit(oct$cohort))),
           selected = "All"
         ),
-        
+
         selectInput(
           ns("visitoct"),
           "Visit:",
-          choices = c("All", sort(unique(as.character(oct$Visit)))),
+          choices  = c("All", visit_choices),
           selected = "All"
         ),
-        
+
         selectInput(
           ns("studydayoct"),
           "Study Day:",
-          choices = c("All", sort(unique(as.character(oct$StudyDay)))),
+          choices  = c("All", studyday_choices),
           selected = "All"
         ),
-        
 
         actionButton(
           ns("reset_filteroct"),
           "Reset Filters",
           class = "btn btn-secondary"
         ),
-        textOutput(ns("refresh_time2")),
+
+        textOutput(ns("refresh_time2"))
       ),
-    
-    
-    br(),
-    
-    
-    
-    card(
-      
-      
-      
-      full_screen = TRUE,
-      
-      
-      
-      card_header(
-        
-        h3(title_text)
-        
-      ),
-#Graph Output
-      plotlyOutput(
-        
-        ns("octPlot"),
-        
-        height = "450px"
-        
-      ),
-      
-      
-    
+
       br(),
-      # Down load button
-      downloadButton(
-        
-        ns("download_oct"),
-        
-        label = tagList(icon("download"), "CSV"),
-        
-        class = "btn-primary btn-sm",
-        
-        style = "width: 125px;"
-        
+
+      card(
+        full_screen = TRUE,
+
+        card_header(
+          h3(title_text)
+        ),
+
+        plotlyOutput(
+          ns("octPlot"),
+          height = "450px"
+        ),
+
+        br(),
+
+        downloadButton(
+          ns("download_oct"),
+          label = tagList(icon("download"), "CSV"),
+          class = "btn-primary btn-sm",
+          style = "width: 125px;"
+        ),
+
+        DTOutput(
+          ns("octTable")
+        )
+      ),
+
+      br(),
+
+      div(
+        style = "text-align: center; color: #666666; font-size: 12px; padding: 10px; width: 100%;",
+        textOutput(ns("refresh_time2_footer"))
       )
-      ,
-      # Table output
-      DTOutput(
-      
-        ns("octTable")
-        
-      )
-      
     )
-    
-  ))
-  
+  )
 }

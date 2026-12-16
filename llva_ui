@@ -1,0 +1,151 @@
+
+
+
+
+
+
+
+
+
+mod_longitudinal_ui3 <- function(id, title_text) {
+  
+  ns <- NS(id)
+
+  nav_panel(
+    
+    title = title_text,
+    
+    
+    
+    card(
+      tags$head(
+        tags$style(HTML("
+    .card,
+    .box,
+    .card-body {
+      overflow: visible !important;
+    }
+  "))
+      ),
+      
+      
+      
+      card_header("Filter Controls"),
+      
+      
+      
+      layout_columns(
+        
+        selectInput(
+          ns("sitellva"),
+          "Site:",
+          choices = c("All", unique(llva$sitecode)),
+          selected = "All"
+        ),
+        
+        selectInput(
+          ns("subjectllva"),
+          "Participant ID:",
+          choices = c("All", unique(llva$subjectcode)),
+          selected = "All"
+        ),
+        
+
+        
+        selectInput(
+          ns("cohortllva"),
+          "Cohort:",
+          choices = c("All", unique(llva$Cohort)),
+          selected = "All"
+        ),
+        
+        selectInput(
+          ns("visitllva"),
+          "Visit:",
+          choices = c("All", sort(unique(as.character(llva$visitid)))),
+          selected = "All"
+        ),
+        
+        selectInput(
+          ns("studydayllva"),
+          "Study Day:",
+          choices = c("All", sort(unique(as.character(llva$StudyDay)))),
+          selected = "All"
+        ),
+        
+        div(
+          checkboxInput(
+            ns("improved10llva"),
+            "\u226510 Letter Improvement",
+            value = FALSE
+          ),
+          tags$i(
+            class = "fas fa-info-circle",
+            title = "Filters to participants who experienced \u226510 letter improvement in LLVA at any timepoint compared with baseline.",
+            `data-bs-toggle` = "tooltip",
+            style = "margin-left: 5px; color: #5B2E90;"
+          )
+        ),
+        
+        actionButton(
+          ns("reset_filterllva"),
+          "Reset Filters",
+          class = "btn btn-secondary"
+        )
+      ),
+    
+    
+    br(),
+    
+    
+    
+    card(
+      
+      
+      
+      full_screen = TRUE,
+      
+      
+      
+      card_header(
+        
+        h3(title_text)
+        
+      ),
+
+      plotlyOutput(
+        
+        ns("llvaPlot"),
+        
+        height = "450px"
+        
+      ),
+      
+      
+    
+      br(),
+      
+      downloadButton(
+        
+        ns("download_llva"),
+        
+        label = tagList(icon("download"), "CSV"),
+        
+        class = "btn-primary btn-sm",
+        
+        style = "width: 125px;"
+        
+      )
+      ,
+      
+      DTOutput(
+      
+        ns("llvaTable")
+        
+      )
+      
+    )
+    
+  ))
+  
+}

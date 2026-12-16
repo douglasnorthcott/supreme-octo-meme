@@ -1,345 +1,318 @@
-
-
-mod_longitudinal_server <- function(id, metric_label) {
+mod_longitudinal_server <- function(id, metric_label = "BCVA") {
   moduleServer(id, function(input, output, session) {
-    
 
-    
-    
+    # Set to 5L only if MP's multi-participant N >= 5 display threshold should also apply to BCVA
+    MIN_MULTI_SUBJ_N <- 1L
 
-    refreshdate <- refreshdate_raw %>% filter(file_name == "VA1.csv") %>% distinct()
-
-
-filtered_dataw <- reactive({
-  req(bcva_wide)
-  dat <- bcva_wide
-  
-  if (isTRUE(input$improved10)) {
-    dat <- dat %>%
-      filter(improved10)
-  }
-  
-  if (input$site != "All") {
-    dat <- dat %>% filter(sitecode == input$site)
-  }
-  
-  if (input$subject != "All") {
-    dat <- dat %>% filter(subjectcode == input$subject)
-  }
-  
-
-  
-  if (input$cohort != "All") {
-    dat <- dat %>% filter(Cohort == input$cohort)
-  }
-  
-  if (input$visit != "All") {
-    dat <- dat %>% filter(visitid == input$visit)
-  }
-  
-  if (input$studyday != "All") {
-    dat <- dat %>% filter(StudyDay == input$studyday)
-  }
-  
-  dat
-
-})
-
-filtered_data <- reactive({
-  req(bcva)
-  dat <- bcva
-  
-  
-  dat <- dat %>%
-    group_by(subjectcode, category) %>%
-    arrange(StudyDay) %>%
-    mutate(
-      Baseline = first(measure[StudyDay == min(StudyDay, na.rm = TRUE)]),
-      ChangeBCVA = measure - Baseline
-    ) %>%
-    ungroup() %>%
-    group_by(subjectcode) %>%
-    mutate(
-      improved10 = any(ChangeBCVA >= 10, na.rm = TRUE)
-    ) %>%
-    ungroup()
-  
-  if (isTRUE(input$improved10)) {
-    dat <- dat %>%
-      filter(improved10)
-  }
-  
-  if (input$site != "All") {
-    dat <- dat %>% filter(sitecode == input$site)
-  }
-  
-  if (input$subject != "All") {
-    dat <- dat %>% filter(subjectcode == input$subject)
-  }
-  
-  
-  
-  if (input$cohort != "All") {
-    dat <- dat %>% filter(Cohort == input$cohort)
-  }
-  
-  if (input$visit != "All") {
-    dat <- dat %>% filter(visitid == input$visit)
-  }
-  
-  if (input$studyday != "All") {
-    dat <- dat %>% filter(StudyDay == input$studyday)
-  }
-  
-  dat
-  
-})
-
-
-
-observeEvent(input$reset_filter, {
-  
-  updateSelectInput(session, "site",
-                    selected = "All")
-  
-  updateSelectInput(session, "subject",
-                    selected = "All")
-  
-
-  
-  updateSelectInput(session, "cohort",
-                    selected = "All")
-  
-  updateSelectInput(session, "visit",
-                    selected = "All")
-  
-  updateSelectInput(session, "studyday",
-                    selected = "All")
-  
-  updateCheckboxInput(session, "improved10",
-                      value = FALSE)
-  
-})
-
-
-
-
-output$bcvaPlot <- renderPlotly({
-
-  plot_data <- filtered_data() %>%
-    filter(!is.na(measure)) %>%
-    mutate(
-      ChangeBCVA = case_when(
-        StudyEye == "OS" & category == "OS/left" ~ measure,
-        StudyEye == "OD" & category == "OD/right" ~ measure,
-        StudyEye == "Both" ~ measure,
-        TRUE ~ NA_real_
-      )
-    ) %>%
-
-    group_by(subjectcode, category) %>%
-  arrange(StudyDay, .by_group = TRUE) %>%
-  mutate(
-    Baseline = measure[which.min(StudyDay)],
-    ChangeBCVA = measure - Baseline
-  ) %>%
-  ungroup() %>%
-    group_by(Cohort_1, StudyDay) %>%
-    summarise(
-      MeanChange = mean(ChangeBCVA, na.rm = TRUE),
-      N = n_distinct(subjectcode),
-      Visit = paste(unique(visitid), collapse = ", "),
-      .groups = "drop"
-    ) %>%
-    mutate(
-      LineGroup = Cohort_1,
-      HoverText = paste0(
-        "<b>Cohort:</b> ", Cohort_1,
-        "<br><b>Visit:</b> ", Visit,
-        "<br><b>Study Day:</b> ", StudyDay,
-        "<br><b>Mean Change:</b> ", round(MeanChange, 1),
-        "<br><b>Number of Subjects:</b> ", N
-
-      )
-    )
-
-  if (nrow(plot_data) == 0) {
-    
-    return(
-      plotly_empty() %>%
-        layout(
+    .empty_plot <- function(msg) {
+      if (exists("empty_mp_plot", mode = "function", inherits = TRUE)) {
+        return(get("empty_mp_plot", mode = "function", inherits = TRUE)(msg))
+      }
+      plotly::plot_ly() %>%
+        plotly::layout(
+          xaxis = list(visible = FALSE),
+          yaxis = list(visible = FALSE),
           annotations = list(
             list(
-              text = "No data available for selected filters",
+              text      = msg,
+              x         = 0.5,
+              y         = 0.5,
+              xref      = "paper",
+              yref      = "paper",
               showarrow = FALSE,
-              x = 0.5,
-              y = 0.5,
-              xref = "paper",
-              yref = "paper"
+              font      = list(size = 14, color = "#64748b")
             )
           )
         )
-    )
-  }
+    }
 
-  cohort_colors <- c(
-    
-    "Bilateral (One Eligible Eye): Treated (Non-Study Eye)" = "#E69F00",
-    
-    "Bilateral (One Eligible Eye): Treated (Eligible Study Eye)" = "#D55E00",
-    "Bilateral (Two Eligible Eyes): Treated (Eligible Study Eye)" = "#009E73",
-    "Unilateral: Untreated (Non-Study Eye)" = "#56B4E9",
-    "Unilateral: Treated (Study Eye)" = "#0072B2"
-    
-  )
-  
-  p <-      plot_ly(
-        plot_data,
-        x = ~StudyDay,
-        y = ~MeanChange,
-        color = ~Cohort_1,
-        colors = cohort_colors,
-        type = "scatter",
-        mode = "lines+markers",
-      text = ~HoverText,
-      hoverinfo = "text"
-    ) %>%
-      layout(
-        xaxis = list(
-          title = "Study Day",
-          tickmode = "array",
-          tickvals = sort(unique(plot_data$StudyDay))
-        ),
-        yaxis = list(
-          title = "Mean Change from Baseline (Letters)"
+    refresh_val <- if (exists("refreshdate_raw", inherits = TRUE) &&
+                       exists("extract_bcva_refresh_date", mode = "function", inherits = TRUE)) {
+      extract_bcva_refresh_date(get("refreshdate_raw", inherits = TRUE))
+    } else if (exists("bcva_refresh_date", inherits = TRUE)) {
+      get("bcva_refresh_date", inherits = TRUE)
+    } else {
+      "N/A"
+    }
+
+    # Wide reactive dataset (1 row per Participant x Visit) for DT Listing & CSV export
+    filtered_dataw <- reactive({
+      req(bcva_wide)
+      dat <- bcva_wide
+
+      if (isTRUE(input$improved10)) {
+        dat <- dat %>% dplyr::filter(improved10_OD | improved10_OS)
+      }
+      if (!is.null(input$site) && input$site != "All") {
+        dat <- dat %>% dplyr::filter(sitecode == input$site)
+      }
+      if (!is.null(input$subject) && input$subject != "All") {
+        dat <- dat %>% dplyr::filter(subjectcode == input$subject)
+      }
+      if (!is.null(input$cohort) && input$cohort != "All") {
+        dat <- dat %>% dplyr::filter(cohort == input$cohort)
+      }
+      if (!is.null(input$visit) && input$visit != "All") {
+        dat <- dat %>% dplyr::filter(as.character(visitid) == as.character(input$visit))
+      }
+      if (!is.null(input$studyday) && input$studyday != "All") {
+        dat <- dat %>% dplyr::filter(!is.na(StudyDay) & as.character(StudyDay) == as.character(input$studyday))
+      }
+      dat
+    })
+
+    # Long reactive dataset (1 row per Participant x Visit x Eye) for BCVA Time Trend Plot
+    filtered_data <- reactive({
+      req(bcva)
+      dat <- bcva
+
+      if (isTRUE(input$improved10)) {
+        dat <- dat %>% dplyr::filter(improved10_OD | improved10_OS)
+      }
+      if (!is.null(input$site) && input$site != "All") {
+        dat <- dat %>% dplyr::filter(sitecode == input$site)
+      }
+      if (!is.null(input$subject) && input$subject != "All") {
+        dat <- dat %>% dplyr::filter(subjectcode == input$subject)
+      }
+      if (!is.null(input$cohort) && input$cohort != "All") {
+        dat <- dat %>% dplyr::filter(cohort == input$cohort)
+      }
+      if (!is.null(input$visit) && input$visit != "All") {
+        dat <- dat %>% dplyr::filter(as.character(visitid) == as.character(input$visit))
+      }
+      if (!is.null(input$studyday) && input$studyday != "All") {
+        dat <- dat %>% dplyr::filter(!is.na(StudyDay) & as.character(StudyDay) == as.character(input$studyday))
+      }
+      dat
+    })
+
+    observeEvent(input$reset_filter, {
+      updateSelectInput(session, "site", selected = "All")
+      updateSelectInput(session, "subject", selected = "All")
+      updateSelectInput(session, "cohort", selected = "All")
+      updateSelectInput(session, "visit", selected = "All")
+      updateSelectInput(session, "studyday", selected = "All")
+      updateCheckboxInput(session, "improved10", value = FALSE)
+    })
+
+    output$bcvaPlot <- renderPlotly({
+      req(filtered_data())
+
+      bcva_dat <- filtered_data() %>%
+        dplyr::filter(
+          !is.na(StudyDay),
+          !is.na(Change)
         )
+
+      if (nrow(bcva_dat) == 0L) {
+        return(.empty_plot("No data available for selected filters"))
+      }
+
+      # Dynamic switch between Single-Participant eye lines vs Multi-Participant Treated/Untreated lines
+      n_participants <- dplyr::n_distinct(bcva_dat$subjectcode)
+      is_single_participant <- (n_participants == 1L)
+
+      plot_data <- bcva_dat %>%
+        dplyr::mutate(
+          Plot_Group = if (is_single_participant) Single_Subj_Group else Multi_Subj_Group
+        ) %>%
+        dplyr::group_by(Plot_Group, StudyDay) %>%
+        dplyr::summarise(
+          Mean         = mean(Change, na.rm = TRUE),
+          n            = sum(!is.na(Change)),
+          Visits       = paste(unique(as.character(visitid)), collapse = ", "),
+          Treated_Eyes = dplyr::first(Treated_Eyes),
+          .groups      = "drop"
+        ) %>%
+        dplyr::arrange(Plot_Group, StudyDay)
+
+      if (!is_single_participant && MIN_MULTI_SUBJ_N > 1L) {
+        plot_data <- plot_data %>% dplyr::filter(n >= MIN_MULTI_SUBJ_N)
+        if (nrow(plot_data) == 0L) {
+          return(.empty_plot(
+            paste0("No timepoints meet the minimum display threshold (N >= ", MIN_MULTI_SUBJ_N, " results) for the selected filters")
+          ))
+        }
+      }
+
+      group_palette <- c(
+        "Treated Eyes"   = "#0072B2",
+        "Untreated Eyes" = "#E69F00",
+
+        # Unilateral single-participant lines
+        "Unilateral: Treated OD"   = "#0072B2",
+        "Unilateral: Treated OS"   = "#D55E00",
+        "Unilateral: Untreated OD" = "#F4A6A6",
+        "Unilateral: Untreated OS" = "#009E73",
+
+        # Bilateral (Two Eligible Eyes) single-participant lines
+        "Bilateral (Two Eligible Eyes): Treated OD"   = "#009E73",
+        "Bilateral (Two Eligible Eyes): Treated OS"   = "#0072B2",
+        "Bilateral (Two Eligible Eyes): Untreated OD" = "#64748B",
+        "Bilateral (Two Eligible Eyes): Untreated OS" = "#94A3B8",
+        "Bilateral (Two Eligible Eyes): OD"           = "#009E73",
+        "Bilateral (Two Eligible Eyes): OS"           = "#0072B2",
+
+        # Bilateral (One Eligible Eye) single-participant lines
+        "Bilateral (One Eligible Eye): Treated (Eligible Study Eye) OD"   = "#0072B2",
+        "Bilateral (One Eligible Eye): Treated (Eligible Study Eye) OS"   = "#0072B2",
+        "Bilateral (One Eligible Eye): Treated (Non-Study Eye) OD"        = "#D55E00",
+        "Bilateral (One Eligible Eye): Treated (Non-Study Eye) OS"        = "#D55E00",
+        "Bilateral (One Eligible Eye): Untreated (Eligible Study Eye) OD" = "#475569",
+        "Bilateral (One Eligible Eye): Untreated (Eligible Study Eye) OS" = "#475569",
+        "Bilateral (One Eligible Eye): Untreated (Non-Study Eye) OD"      = "#94A3B8",
+        "Bilateral (One Eligible Eye): Untreated (Non-Study Eye) OS"      = "#94A3B8"
       )
-    p <- p %>%
-      plotly::config(
-        displaylogo = FALSE,
-        modeBarButtonsToRemove = c(
-          "lasso2d",
-          "select2d",
-          "autoScale2d",
-          "hoverClosestCartesian",
-          "hoverCompareCartesian"
-        ),
-        toImageButtonOptions = list(
-          format = "png",
-          filename = paste0("ATSXLRS6_BCVA_",
-                            format(Sys.time(), "_%d%b%Y")
-          )
-        ),
-        scrollZoom = FALSE,
-        modeBarButtonsToAdd = list(
-          list(
-            name = "Toggle Scroll Zoom",
-            icon = list(
-              path = "M12 10a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm0 2a6 6 0 1 0-4.24-10.24A6 6 0 0 0 12 14zm8.5 8.5l-3.6-3.6a8 8 0 1 1 1.4-1.4l3.6 3.6a1 1 0 0 1-1.4 1.4z",
-              width = 32,
-              height = 32
+
+      groups_in_plot <- unique(plot_data$Plot_Group)
+      p <- plotly::plot_ly()
+
+      for (idx in seq_along(groups_in_plot)) {
+        grp_name     <- groups_in_plot[idx]
+        grp_df       <- plot_data %>% dplyr::filter(Plot_Group == grp_name)
+        grp_col      <- if (grp_name %in% names(group_palette)) unname(group_palette[grp_name]) else "#334155"
+        txt_pos      <- if (idx %% 2L == 1L) "top center" else "bottom center"
+        is_non_study <- grepl("\\(Non-Study Eye\\)", grp_name)
+        line_dash    <- if (is_single_participant && is_non_study) "dash" else "solid"
+
+        p <- p %>%
+          plotly::add_trace(
+            data         = grp_df,
+            x            = ~StudyDay,
+            y            = ~Mean,
+            name         = grp_name,
+            type         = "scatter",
+            mode         = "lines+markers+text",
+            line         = list(color = grp_col, width = 2.4, dash = line_dash),
+            marker       = list(color = grp_col, size = 7),
+            text         = ~paste0("N=", n),
+            textposition = txt_pos,
+            textfont     = list(size = 10, color = grp_col),
+            hovertext    = ~paste0(
+              "<b>", grp_name, "</b>",
+              "<br><b>Assessment:</b> BCVA - Letter Score",
+              if (is_single_participant) paste0("<br><b>Treated Eyes (eye_received_imp):</b> ", Treated_Eyes) else "",
+              "<br><b>Visit(s):</b> ", Visits,
+              "<br><b>Study Day:</b> ", StudyDay,
+              "<br><b>Mean Change:</b> ", sprintf("%.2f Letters", Mean),
+              "<br><b>N:</b> ", n
             ),
-            click = JS(
-              "function(gd) {
-              gd._context.scrollZoom = !gd._context.scrollZoom;
-              Plotly.redraw(gd);
-            }"
-            )
+            hoverinfo    = "text",
+            inherit      = FALSE
+          )
+      }
+
+      p <- p %>%
+        plotly::layout(
+          title = list(
+            text = "BCVA Mean Change Over Time",
+            font = list(size = 15)
+          ),
+          xaxis = list(
+            title    = "Study Day",
+            zeroline = FALSE
+          ),
+          yaxis = list(
+            title         = "Mean Change in BCVA Letter Score from Baseline (Letters)",
+            zeroline      = TRUE,
+            zerolinecolor = "#94a3b8",
+            zerolinewidth = 1.2
+          ),
+          legend = list(
+            orientation = "h",
+            x           = 0.5,
+            xanchor     = "center",
+            y           = -0.22
+          ),
+          margin = list(t = 55, b = 85, l = 65, r = 25)
+        )
+
+      p %>%
+        plotly::config(
+          displaylogo = FALSE,
+          modeBarButtonsToRemove = c(
+            "lasso2d",
+            "select2d",
+            "autoScale2d",
+            "hoverClosestCartesian",
+            "hoverCompareCartesian"
+          ),
+          toImageButtonOptions = list(
+            format   = "png",
+            filename = paste0("ATSXLRS6_BCVA_", format(Sys.time(), "%d%b%Y"))
           )
         )
+    })
+
+    format_bcva_listing <- function(df) {
+      df %>%
+        dplyr::select(
+          Site = sitecode,
+          `Participant ID` = subjectcode,
+          `Treatment Group` = treatment_group,
+          Cohort = cohort,
+          Visit = visitid,
+          `Assessment Date` = completeddate,
+          `Study Day` = StudyDay,
+          `Treated Eyes` = Treated_Eyes,
+          `OD-BCVA` = `OD/right`,
+          `OS-BCVA` = `OS/left`,
+          `Baseline OD BCVA` = Baseline_OD,
+          `Baseline OS BCVA` = Baseline_OS,
+          `Change OD BCVA` = Change_OD,
+          `Change OS BCVA` = Change_OS,
+          `>=10 Letter Improvement` = Improved_10_Flag,
+          `BCVA Visual Acuity OD/Right`,
+          `BCVA Visual Acuity OS/Left`,
+          `BCVA Distance of Visual Acuity OD/Right`,
+          `BCVA Distance of Visual Acuity OS/Left`,
+          `Date Entry` = date_entry,
+          `Date Modified` = date_modified,
+          `Last Refresh Date` = Last_Refresh_Date
+        ) %>%
+        dplyr::mutate(
+          dplyr::across(
+            where(is.numeric),
+            ~ round(.x, 2)
+          )
+        ) %>%
+        dplyr::arrange(`Participant ID`, Visit)
+    }
+
+    output$bcvaTable <- renderDT({
+      req(filtered_dataw())
+
+      datatable(
+        format_bcva_listing(filtered_dataw()),
+        options = list(
+          scrollX    = TRUE,
+          pageLength = 25,
+          autoWidth  = TRUE,
+          columnDefs = list(
+            list(targets = "_all", defaultContent = "")
+          )
+        ),
+        rownames = FALSE
       )
-    
-  })
+    })
 
-output$bcvaTable <- renderDT({
-  
-
-  
-
-       datatable(
-         filtered_dataw() %>%
-           select(
-             Site = sitecode,
-             `Participant ID` = subjectcode,
-             
-             Cohort = Cohort,
-             Visit = visitid,
-             `Assessment Date` = completeddate,
-             StudyDay,
-             
-             `OD-BCVA` = `OD/right`,
-             `OS-BCVA` = `OS/left`,
-             
-             `Baseline OD BCVA` = Baseline_OD,
-             `Baseline OS BCVA` = Baseline_OS,
-             
-             `Change OD BCVA` = Change_OD,
-             `Change OS BCVA` = Change_OS,
-             
-             `BCVA Visual Acuity OS/Left`,
-             `BCVA Visual Acuity OD/Right`,
-             `BCVA Distance of Visual Acuity OS/Left`,
-             `BCVA Distance of Visual Acuity OD/Right`,
-             
-             `Entry Date` = date_entry,
-             `Modified Date` = date_modified
-           ),
-  
-    
-    options = list(
-      scrollX = TRUE,
-      pageLength = 25
+    output$download_bcva <- downloadHandler(
+      filename = function() {
+        paste0("ATSXLRS6_BCVA_Data_", Sys.Date(), ".csv")
+      },
+      content = function(file) {
+        export_data <- format_bcva_listing(filtered_dataw())
+        write.csv(export_data, file, row.names = FALSE, na = "")
+      }
     )
-  )
-  
-})
-    
-#     
- output$download_bcva <- downloadHandler(
-   filename = function() {
-     paste0("	
- ATSXLRS6_BCVA_Data_", Sys.Date(), ".csv")
-   },
-   
-   content = function(file) {
-   
-     export_data <-filtered_dataw() %>%
-select(
-  Site = sitecode,
-  `Participant ID` = subjectcode,
-  
-  Cohort = Cohort,
-  Visit = visitid,
-  `Assessment Date` = completeddate,
-  StudyDay,
-  
-  `OD-BCVA` = `OD/right`,
-  `OS-BCVA` = `OS/left`,
-  
-  `Baseline OD BCVA` = Baseline_OD,
-  `Baseline OS BCVA` = Baseline_OS,
-  
-  `Change OD BCVA` = Change_OD,
-  `Change OS BCVA` = Change_OS,
-  
-  `BCVA Visual Acuity OS/Left`,
-  `BCVA Visual Acuity OD/Right`,
-  `BCVA Distance of Visual Acuity OS/Left`,
-  `BCVA Distance of Visual Acuity OD/Right`,
-  
-  `Entry Date` = date_entry,
-  `Modified Date` = date_modified
-)
-     write.csv(export_data, file, row.names = FALSE)
-   }
- )
 
-output$refresh_time <- renderText({
-  
-  paste("Date of Last Refresh:", refreshdate$date_of_last_refresh)
-  
-})
+    output$refresh_time <- renderText({
+      paste("Date of Last Refresh:", refresh_val)
+    })
 
-
-  
-})}
+    output$refresh_time_footer <- renderText({
+      paste("Date of Last Refresh (VA1):", refresh_val)
+    })
+  })
+}

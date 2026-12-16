@@ -1,0 +1,262 @@
+
+
+
+
+# 
+sac <- subjectassessmentcollections_raw
+
+subjectassessmentcollections <- sac %>%
+  filter(assessment_name == "BCVA - Letter Score") %>%
+  left_join(
+    sac %>%
+      filter(
+        assessment_name == "BCVA - Visual Acuity",
+        subcategory_1 == "OS/left"
+      ) %>%
+      select(subjectcode, date_entry, date_modified,
+             `BCVA Visual Acuity OS/Left` = measure),
+    by = c("subjectcode", "date_entry", "date_modified")
+  ) %>%
+  left_join(
+    sac %>%
+      filter(
+        assessment_name == "BCVA Visual Acuity",
+        subcategory_1 == "OD/right"
+      ) %>%
+      select(subjectcode, date_entry, date_modified,
+             `BCVA Visual Acuity OD/Right` = measure),
+    by = c("subjectcode", "date_entry", "date_modified")
+  ) %>%
+  left_join(
+    sac %>%
+      filter(
+        assessment_name == "BCVA Distance of Visual Acuity",
+        subcategory_1 == "OS/left"
+      ) %>%
+      select(subjectcode, date_entry, date_modified,
+             `BCVA Distance of Visual Acuity OS/Left` = measure),
+    by = c("subjectcode", "date_entry", "date_modified")
+  ) %>%
+  left_join(
+    sac %>%
+      filter(
+        assessment_name == "BCVA Distance of Visual Acuity",
+        subcategory_1 == "OD/right"
+      ) %>%
+      select(subjectcode, date_entry, date_modified,
+             `BCVA Distance of Visual Acuity OD/Right` = measure),
+    by = c("subjectcode", "date_entry", "date_modified")
+  ) %>%
+  relocate(date_entry, date_modified, .after = last_col())
+
+
+
+
+subjectassessmentcollections <- subjectassessmentcollections %>%
+  relocate(date_entry, date_modified, .after = last_col())
+
+
+
+subjects <- subjects_raw
+
+#subjects <- read_csv("data/subjects.csv")
+
+subjectvisits <- subjectvisits_raw
+
+#subjectvisits <- read_csv("data/subjectvisits.csv")
+
+
+
+
+
+combined_data <- subjectassessmentcollections %>% 
+  
+  left_join(
+    
+    subjectvisits,
+    
+    by = c("subjectcode", "visitid", "completeddate")
+    
+  ) %>%
+  
+  left_join(
+    
+    subjects,
+    
+    by = c("subjectcode"="subjectnumber", "sitecode")
+    
+  )
+
+
+combined_data <- combined_data %>%
+  left_join(visit_map, by = "visitid")
+
+
+combined_data2 <- combined_data %>%
+  select(
+    subjectcode,
+    sitecode,
+    treatmentarmcode,
+    cohort,
+    category,
+    visitid,
+    completeddate,
+    StudyEye,
+    Cohort,
+    Cohort_1,
+    date_entry, date_modified,
+    `BCVA Visual Acuity OS/Left`,
+    `BCVA Visual Acuity OD/Right`,
+    `BCVA Distance of Visual Acuity OS/Left`,
+    `BCVA Distance of Visual Acuity OD/Right`,
+    StudyDay,
+    
+    measure,
+    
+  )
+
+combined_data2 <- combined_data2 %>%
+  filter(cohort != "S-Screening")
+
+
+visit_order <- c(
+  "Screening/ Baseline",
+  "001A","001B",
+  "002A","002B",
+  "003A","003B",
+  "004A","004B",
+  "005A","005B",
+  "006A","006B",
+  "007A","007B",
+  "008A","008B",
+  "009A","009B",
+  "010A","010B",
+  "011A", "011B",
+  "012A", "012B",
+  "013A", "013B"
+)
+
+
+
+bcva <- combined_data2 %>%
+  mutate(
+    measure = as.numeric(measure),
+    visitid = factor(visitid, levels = visit_order, ordered = TRUE)
+  ) %>%
+  arrange(subjectcode, visitid) %>%
+  group_by(subjectcode) %>% distinct() 
+
+
+
+  bcva_wide <- bcva %>%
+  pivot_wider(
+  #   # id_cols = c(
+  #   #   subjectcode,
+  #   #   visitid,
+  #   #   completeddate,
+  #   #   sitecode,
+  #   #
+  #   #   cohort,
+  #   #   StudyEye,
+  #   #   date_entry,
+  #   #   date_modified
+  #   # ),
+    names_from = category,
+    values_from = measure
+  ) %>%
+  group_by(subjectcode) %>% 
+  mutate(
+    Baseline_OD = coalesce(
+      first(`OD/right`[visitid == "001A" & !is.na(`OD/right`)]),
+      NA_real_
+    ),
+    Baseline_OS = coalesce(
+      first(`OS/left`[visitid == "001A" & !is.na(`OS/left`)]),
+      NA_real_
+    ),
+    Change_OD = `OD/right` - Baseline_OD,
+
+    Change_OS = `OS/left` - Baseline_OS
+  ) %>%
+  ungroup()
+
+  # In bcva_load.R — add StudyEye column before recoding cohort
+
+
+bcva_wide <- bcva_wide %>%
+  mutate(
+    
+    improved10 = case_when(
+    
+      StudyEye == "OD" ~ !is.na(Change_OD) & Change_OD >= 10,
+      
+      StudyEye == "OS" ~ !is.na(Change_OS) & Change_OS >= 10,
+      
+      StudyEye == "Both" ~
+        
+      (!is.na(Change_OD) & Change_OD >= 10) |
+      (!is.na(Change_OS) & Change_OS >= 10),
+      
+      TRUE ~ FALSE
+     
+    )
+  )
+
+ bcva_wide <- bcva_wide %>%
+   filter(
+     !if_all(
+       c(
+         `BCVA Visual Acuity OS/Left`,
+         `BCVA Visual Acuity OD/Right`,
+         `BCVA Distance of Visual Acuity OS/Left`,
+         `BCVA Distance of Visual Acuity OD/Right`,
+         `OD/right`,
+         `OS/left`,
+ 
+         Change_OD,
+         Change_OS
+       ),
+       ~ is.na(.) | . == ""
+     )
+   )
+
+
+
+first_non_na <- function(x) {
+  x <- x[!is.na(x)]
+  if (length(x) == 0) NA else x[1]
+}
+
+bcva_wide <- bcva_wide %>%
+  group_by(
+    subjectcode,
+    sitecode,
+
+    cohort,
+    Cohort,
+    visitid,
+    completeddate,
+    StudyEye,
+    StudyDay
+  ) %>%
+  summarise(
+    across(
+      c(
+        date_entry,
+        date_modified,
+        `BCVA Visual Acuity OS/Left`,
+        `BCVA Visual Acuity OD/Right`,
+        `BCVA Distance of Visual Acuity OS/Left`,
+        `BCVA Distance of Visual Acuity OD/Right`,
+        `OD/right`,
+        `OS/left`,
+        Baseline_OD,
+        Baseline_OS,
+        Change_OD,
+        Change_OS
+      ),
+      first_non_na
+    ),
+    improved10 = any(improved10, na.rm = TRUE),
+    .groups = "drop"
+  )

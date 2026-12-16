@@ -1,6 +1,3 @@
-
-
-
 # ==============================================================================
 # bcva_load.R
 # BCVA Longitudinal Data Pipeline (Long `bcva` & Wide `bcva_wide`)
@@ -124,6 +121,12 @@ extract_bcva_refresh_date <- function(rd_df) {
   "N/A"
 }
 
+# Retained for backward compatibility with downstream load scripts (e.g., oct_load.R)
+first_non_na <- function(x) {
+  v <- x[!is.na(x)]
+  if (length(v) == 0L) x[NA_integer_] else v[1L]
+}
+
 first_non_na_num <- function(x) {
   v <- x[!is.na(x)]
   if (length(v) > 0L) v[1L] else NA_real_
@@ -141,13 +144,21 @@ last_non_na_chr <- function(x) {
   if (length(v) > 0L) v[length(v)] else NA_character_
 }
 
+first_non_na_date <- function(x) {
+  v <- x[!is.na(x)]
+  if (length(v) > 0L) v[1L] else as.Date(NA)
+}
+
 clean_cf_distance <- function(va_vec, dist_vec) {
   va_chr   <- trimws(as.character(va_vec))
   dist_chr <- trimws(as.character(dist_vec))
-  dist_chr[!nzchar(dist_chr) | toupper(dist_chr) %in% c("NA", "N/A", "NULL", "NOT APPLICABLE")] <- NA_character_
+  bad_dist <- is.na(dist_chr) | !nzchar(dist_chr) |
+    toupper(dist_chr) %in% c("NA", "N/A", "NULL", "NOT APPLICABLE")
+  dist_chr[bad_dist] <- NA_character_
   is_cf <- !is.na(va_chr) & grepl("Count(ing)?\\s*Fingers|\\bCF\\b", va_chr, ignore.case = TRUE)
-  # AC 4.2: When VA is recorded and is not Count Fingers, clear non-applicable distance values cleanly
-  ifelse(!is.na(va_chr) & nzchar(va_chr) & !is_cf, NA_character_, dist_chr)
+  clear_mask <- !is.na(va_chr) & nzchar(va_chr) & !is_cf
+  # AC 4.2: Type-stable clear of non-applicable distance values when VA is not Count Fingers
+  dplyr::if_else(clear_mask, NA_character_, dist_chr)
 }
 
 site_lookup <- c(
@@ -182,8 +193,10 @@ bcva_refresh_date <- if (exists("refreshdate_raw", inherits = TRUE)) {
   "N/A"
 }
 
-sac_bcva          <- subjectassessmentcollections_raw
-subjects_bcva     <- subjects_raw
+sac_bcva           <- subjectassessmentcollections_raw
+subjects           <- subjects_raw
+subjectvisits      <- subjectvisits_raw
+subjects_bcva      <- subjects_raw
 subjectvisits_bcva <- subjectvisits_raw
 
 subjects_bcva_dedup <- subjects_bcva %>%
@@ -203,7 +216,7 @@ surgery_by_subject_bcva <- summarize_surgery_eye_imp(surgery_src_bcva)
 # Extract & pre-summarize auxiliary Visual Acuity (VA1ODZE1/VA1OSZE1) and
 # Count-Fingers Distance (VA1ODDIS/VA1OSDIS) to prevent many-to-many joins
 # ------------------------------------------------------------------------------
-bcva_aux_raw <- sac_bcva %>%
+bcva_aux_filtered <- sac_bcva %>%
   dplyr::distinct() %>%
   dplyr::filter(
     assessment_name %in% c(
@@ -212,22 +225,36 @@ bcva_aux_raw <- sac_bcva %>%
       "BCVA Distance of Visual Acuity",
       "BCVA - Distance of Visual Acuity"
     )
-  ) %>%
+  )
+
+bcva_aux_filtered$eye_source_sub <- trimws(resolve_bcva_col(bcva_aux_filtered, c("subcategory_1")))
+bcva_aux_filtered$eye_source_cat <- trimws(resolve_bcva_col(bcva_aux_filtered, c("category")))
+bcva_aux_filtered$aux_val_raw    <- trimws(resolve_bcva_col(
+  bcva_aux_filtered,
+  c("measure", "standard_result", "standard_result_raw")
+))
+
+bcva_aux_raw <- bcva_aux_filtered %>%
   dplyr::mutate(
     eye_source = dplyr::coalesce(
-      dplyr::na_if(trimws(resolve_bcva_col(., c("subcategory_1"))), ""),
-      dplyr::na_if(trimws(resolve_bcva_col(., c("category"))), "")
+      dplyr::na_if(eye_source_sub, ""),
+      dplyr::na_if(eye_source_cat, "")
     ),
     aux_eye = dplyr::case_when(
       grepl("^OD|RIGHT", eye_source, ignore.case = TRUE) ~ "OD",
       grepl("^OS|LEFT",  eye_source, ignore.case = TRUE) ~ "OS",
       TRUE                                               ~ NA_character_
     ),
-    aux_type = ifelse(grepl("Distance", assessment_name, ignore.case = TRUE), "DIST", "VA"),
-    aux_val  = {
-      v <- trimws(resolve_bcva_col(., c("measure", "standard_result", "standard_result_raw")))
-      ifelse(!nzchar(v) | toupper(v) %in% c("NA", "NULL"), NA_character_, v)
-    }
+    aux_type = dplyr::if_else(
+      grepl("Distance", as.character(assessment_name), ignore.case = TRUE),
+      "DIST",
+      "VA"
+    ),
+    aux_val = dplyr::if_else(
+      is.na(aux_val_raw) | !nzchar(aux_val_raw) | toupper(aux_val_raw) %in% c("NA", "NULL"),
+      NA_character_,
+      aux_val_raw
+    )
   ) %>%
   dplyr::filter(!is.na(aux_eye))
 
@@ -262,17 +289,29 @@ bcva_letter_rows <- sac_bcva %>%
   dplyr::filter(assessment_name == "BCVA - Letter Score")
 
 # Preserve any VA-only visits (e.g., Count Fingers / Hand Motion with no Letter Score row)
-bcva_va_only_visits <- bcva_aux_raw %>%
+bcva_va_only_candidates <- bcva_aux_raw %>%
   dplyr::filter(!is.na(subjectcode), !is.na(visitid)) %>%
-  dplyr::anti_join(bcva_letter_rows, by = c("subjectcode", "visitid")) %>%
-  dplyr::mutate(
-    assessment_name = "BCVA - Letter Score",
-    category        = ifelse(aux_eye == "OD", "OD/right", "OS/left"),
-    measure         = NA_character_
-  ) %>%
-  dplyr::select(dplyr::any_of(names(bcva_letter_rows)))
+  dplyr::anti_join(bcva_letter_rows, by = c("subjectcode", "visitid"))
 
-bcva_backbone <- dplyr::bind_rows(bcva_letter_rows, bcva_va_only_visits) %>%
+if (nrow(bcva_va_only_candidates) > 0L) {
+  bcva_va_only_visits <- bcva_va_only_candidates %>%
+    dplyr::mutate(
+      assessment_name = "BCVA - Letter Score",
+      category        = dplyr::if_else(aux_eye == "OD", "OD/right", "OS/left", missing = NA_character_)
+    )
+  if ("measure" %in% names(bcva_letter_rows)) {
+    na_measure_proto <- bcva_letter_rows$measure[NA_integer_]
+    bcva_va_only_visits$measure <- rep(na_measure_proto, nrow(bcva_va_only_visits))
+  }
+  bcva_va_only_visits <- bcva_va_only_visits %>%
+    dplyr::select(dplyr::any_of(names(bcva_letter_rows)))
+
+  bcva_backbone <- dplyr::bind_rows(bcva_letter_rows, bcva_va_only_visits)
+} else {
+  bcva_backbone <- bcva_letter_rows
+}
+
+bcva_backbone <- bcva_backbone %>%
   dplyr::filter(
     !is.na(cohort),
     cohort != "S-Screening"
@@ -454,7 +493,7 @@ bcva <- bcva_long_joined %>%
   # Fallback StudyDay from calendar Assessment Date - Day 0 (Visit 001A) per participant
   dplyr::group_by(subjectcode) %>%
   dplyr::mutate(
-    bl_assess_date = dplyr::first(stats::na.omit(safe_bcva_date(completeddate[as.character(visitid) == "001A"]))),
+    bl_assess_date = first_non_na_date(safe_bcva_date(completeddate[as.character(visitid) == "001A"])),
     StudyDay = dplyr::coalesce(
       StudyDay,
       as.numeric(safe_bcva_date(completeddate) - bl_assess_date)
@@ -476,20 +515,21 @@ bcva <- bcva_long_joined %>%
     improved10_OS    = any(Eye == "OS" & !is.na(Change) & Change >= 10),
     improved10_any   = improved10_OD | improved10_OS,
     improved10       = improved10_any,
-    Improved_10_Flag = ifelse(improved10_any, "Yes", "No")
+    Improved_10_Flag = dplyr::if_else(improved10_any, "Yes", "No", missing = "No")
   ) %>%
   dplyr::ungroup() %>%
   dplyr::mutate(
-    Is_Eye_Treated  = ifelse(Eye == "OD", surg_od_done, surg_os_done),
+    Is_Eye_Treated  = dplyr::if_else(Eye == "OD", surg_od_done, surg_os_done, missing = FALSE),
     Is_Eligible_Eye = !is.na(Eligible_Study_Eye) & (Eligible_Study_Eye == "Both" | Eligible_Study_Eye == Eye),
+    treated_prefix  = dplyr::if_else(Is_Eye_Treated, "Treated ", "Untreated "),
 
     # Multi-Participant Trendline Grouping (>1 participant displayed)
-    Multi_Subj_Group = ifelse(Is_Eye_Treated, "Treated Eyes", "Untreated Eyes"),
+    Multi_Subj_Group = dplyr::if_else(Is_Eye_Treated, "Treated Eyes", "Untreated Eyes"),
 
     # Single-Participant Trendline Grouping (1 participant displayed — matches all 6 schematic boxes)
     Single_Subj_Group = dplyr::case_when(
       cohort == "Bilateral Administration Group (Two Eligible Study Eyes)" ~
-        paste0("Bilateral (Two Eligible Eyes): ", ifelse(Is_Eye_Treated, "Treated ", "Untreated "), Eye),
+        paste0("Bilateral (Two Eligible Eyes): ", treated_prefix, Eye),
 
       cohort == "Bilateral Administration Group (One Eligible Study Eye)" & Is_Eligible_Eye & Is_Eye_Treated ~
         paste0("Bilateral (One Eligible Eye): Treated (Eligible Study Eye) ", Eye),
@@ -504,11 +544,12 @@ bcva <- bcva_long_joined %>%
         paste0("Bilateral (One Eligible Eye): Untreated (Non-Study Eye) ", Eye),
 
       cohort == "Unilateral Administration Group" ~
-        paste0("Unilateral: ", ifelse(Is_Eye_Treated, "Treated ", "Untreated "), Eye),
+        paste0("Unilateral: ", treated_prefix, Eye),
 
-      TRUE ~ paste0(ifelse(Is_Eye_Treated, "Treated ", "Untreated "), Eye)
+      TRUE ~ paste0(treated_prefix, Eye)
     )
-  )
+  ) %>%
+  dplyr::select(-treated_prefix)
 
 # ------------------------------------------------------------------------------
 # Step B: Derive WIDE dataset (`bcva_wide`) from `bcva`

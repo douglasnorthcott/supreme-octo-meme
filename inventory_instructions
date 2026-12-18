@@ -1,0 +1,10 @@
+Add instructions how to add a new protocol to inventory (i.e., should they contact us to add new protocol for 1st time?)?
+Would appear nicer to show formatted values for protocol
+Could make protocol ID a drop-down to select from protocols we've ingested 
+Add instruction guiding users that they can upload a more recent version of any file 
+Add info icon indicating complete sample sets count will be populated after selections are made in filter criteria
+I suggest trying changing heatmap coloring to be shaded lighter to darker within 1 color with darker meaning more samples.
+For sorting y axis in heatmap, please define if "least complete" is least complete (x coverage)
+When would "Activate/Reset" button be used to Activate? 
+For data breakdown table, remove Comments column 
+Would it be easy to place the tables in a tabbed view to limit vertical scrolling? 

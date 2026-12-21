@@ -171,6 +171,16 @@ mod_longitudinal_server4 <- function(id, metric_label) {
       for (idx in seq_along(groups_in_plot)) {
         grp_name <- groups_in_plot[idx]
         grp_df   <- plot_data %>% dplyr::filter(Plot_Group == grp_name)
+        # Build hover text eagerly: plotly formulas are evaluated lazily, after the loop ends,
+        # which would make every trace show the last group's name.
+        grp_df$hover_label <- paste0(
+          "<b>", grp_name, "</b>",
+          "<br><b>Assessment:</b> ", grp_df$assessment_name,
+          if (is_single_participant) paste0("<br><b>Treated Eyes (eye_received_imp):</b> ", grp_df$Treated_Eyes) else "",
+          "<br><b>Study Day:</b> ", grp_df$StudyDay,
+          "<br><b>Mean Change:</b> ", sprintf("%.2f dB", grp_df$Mean),
+          "<br><b>N:</b> ", grp_df$n
+        )
         grp_col  <- if (grp_name %in% names(group_palette)) unname(group_palette[grp_name]) else "#334155"
         txt_pos  <- if (idx %% 2L == 1L) "top center" else "bottom center"
         is_non_study <- grepl("\\(Non-Study Eye\\)", grp_name)
@@ -189,14 +199,7 @@ mod_longitudinal_server4 <- function(id, metric_label) {
             text         = ~paste0("N=", n),
             textposition = txt_pos,
             textfont     = list(size = 10, color = grp_col),
-            hovertext    = ~paste0(
-              "<b>", grp_name, "</b>",
-              "<br><b>Assessment:</b> ", assessment_name,
-              if (is_single_participant) paste0("<br><b>Treated Eyes (eye_received_imp):</b> ", Treated_Eyes) else "",
-              "<br><b>Study Day:</b> ", StudyDay,
-              "<br><b>Mean Change:</b> ", sprintf("%.2f dB", Mean),
-              "<br><b>N:</b> ", n
-            ),
+            hovertext    = ~hover_label,
             hoverinfo    = "text",
             inherit      = FALSE
           )

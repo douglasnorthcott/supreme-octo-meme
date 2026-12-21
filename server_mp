@@ -129,23 +129,52 @@ mod_longitudinal_server4 <- function(id, metric_label) {
         dplyr::arrange(Plot_Group, StudyDay)
       
       # Exclude timepoints with N < 5 results in multi-participant views
+           # Exclude timepoints with N < 5 results in multi-participant views
       if (!is_single_participant) {
         plot_data <- plot_data %>% dplyr::filter(n >= 5L)
         if (nrow(plot_data) == 0L) {
           return(.empty_plot("No timepoints meet the minimum display threshold (N >= 5 results) for the selected filters"))
         }
       }
-      
+
+      # Dynamically position N= labels per StudyDay based on which visible line is higher
+      plot_data <- plot_data %>%
+        dplyr::arrange(Plot_Group, StudyDay) %>%
+        dplyr::group_by(StudyDay) %>%
+        dplyr::mutate(
+          n_at_day  = dplyr::n(),
+          rank_high = rank(-Mean, ties.method = "first"),
+          txt_pos   = dplyr::case_when(
+            n_at_day == 1L        ~ "top center",
+            rank_high == 1L       ~ "top center",
+            rank_high == n_at_day ~ "bottom center",
+            rank_high %% 2L == 0L ~ "middle right",
+            TRUE                  ~ "middle left"
+          )
+        ) %>%
+        dplyr::ungroup() %>%
+        dplyr::mutate(
+          hover_txt = paste0(
+            "<b>", Plot_Group, "</b>",
+            "<br><b>Assessment:</b> ", assessment_name,
+            if (is_single_participant) paste0("<br><b>Treated Eyes (eye_received_imp):</b> ", Treated_Eyes) else "",
+            "<br><b>Study Day:</b> ", StudyDay,
+            "<br><b>Mean Change:</b> ", sprintf("%.2f dB", Mean),
+            "<br><b>N:</b> ", n
+          )
+        ) %>%
+        dplyr::arrange(Plot_Group, StudyDay)
+
       group_palette <- c(
         "Treated Eyes"   = "#0072B2",
         "Untreated Eyes" = "#E69F00",
-        
+
         # Unilateral single-participant lines (distinct colors for OD vs OS even in Unilateral Control)
         "Unilateral: Treated OD"   = "#0072B2",
         "Unilateral: Treated OS"   = "#D55E00",
         "Unilateral: Untreated OD" = "#F4A6A6",
         "Unilateral: Untreated OS" = "#009E73",
-        
+
         # Bilateral (Two Eligible Eyes) single-participant lines
         "Bilateral (Two Eligible Eyes): Treated OD"   = "#009E73",
         "Bilateral (Two Eligible Eyes): Treated OS"   = "#0072B2",
@@ -153,7 +182,7 @@ mod_longitudinal_server4 <- function(id, metric_label) {
         "Bilateral (Two Eligible Eyes): Untreated OS" = "#94A3B8",
         "Bilateral (Two Eligible Eyes): OD"           = "#009E73",
         "Bilateral (Two Eligible Eyes): OS"           = "#0072B2",
-        
+
         # Bilateral (One Eligible Eye) — high-contrast colors when BOTH eyes are treated (Red-circled schematic box)
         "Bilateral (One Eligible Eye): Treated (Eligible Study Eye) OD"   = "#0072B2",
         "Bilateral (One Eligible Eye): Treated (Eligible Study Eye) OS"   = "#0072B2",
@@ -164,18 +193,19 @@ mod_longitudinal_server4 <- function(id, metric_label) {
         "Bilateral (One Eligible Eye): Untreated (Non-Study Eye) OD"      = "#94A3B8",
         "Bilateral (One Eligible Eye): Untreated (Non-Study Eye) OS"      = "#94A3B8"
       )
-      
-      groups_in_plot <- unique(plot_data$Plot_Group)
+
+      groups_in_plot <- unique(as.character(plot_data$Plot_Group))
       p <- plotly::plot_ly()
-      
+
       for (idx in seq_along(groups_in_plot)) {
-        grp_name <- groups_in_plot[idx]
-        grp_df   <- plot_data %>% dplyr::filter(Plot_Group == grp_name)
-        grp_col  <- if (grp_name %in% names(group_palette)) unname(group_palette[grp_name]) else "#334155"
-        txt_pos  <- if (idx %% 2L == 1L) "top center" else "bottom center"
+        grp_name     <- groups_in_plot[idx]
+        grp_df       <- plot_data %>%
+          dplyr::filter(Plot_Group == grp_name) %>%
+          dplyr::arrange(StudyDay)
+        grp_col      <- if (grp_name %in% names(group_palette)) unname(group_palette[grp_name]) else "#334155"
         is_non_study <- grepl("\\(Non-Study Eye\\)", grp_name)
         line_dash    <- if (is_single_participant && is_non_study) "dash" else "solid"
-        
+
         p <- p %>%
           plotly::add_trace(
             data         = grp_df,
@@ -186,21 +216,16 @@ mod_longitudinal_server4 <- function(id, metric_label) {
             mode         = "lines+markers+text",
             line         = list(color = grp_col, width = 2.4, dash = line_dash),
             marker       = list(color = grp_col, size = 7),
-            text         = ~paste0("N=", n),
-            textposition = txt_pos,
+            text         = paste0("N=", grp_df$n),
+            textposition = grp_df$txt_pos,
             textfont     = list(size = 10, color = grp_col),
-            hovertext    = ~paste0(
-              "<b>", grp_name, "</b>",
-              "<br><b>Assessment:</b> ", assessment_name,
-              if (is_single_participant) paste0("<br><b>Treated Eyes (eye_received_imp):</b> ", Treated_Eyes) else "",
-              "<br><b>Study Day:</b> ", StudyDay,
-              "<br><b>Mean Change:</b> ", sprintf("%.2f dB", Mean),
-              "<br><b>N:</b> ", n
-            ),
+            hovertext    = grp_df$hover_txt,
             hoverinfo    = "text",
+            cliponaxis   = FALSE,
             inherit      = FALSE
           )
       }
+
       
       p <- p %>%
         plotly::layout(

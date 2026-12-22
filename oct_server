@@ -130,6 +130,9 @@ mod_longitudinal_server2 <- function(id, metric_label = "OCT") {
         ) %>%
         dplyr::arrange(Plot_Group, StudyDay)
 
+      groups_in_plot <- unique(as.character(plot_data$Plot_Group))
+      p <- plotly::plot_ly()
+
       if (!is_single_participant && MIN_MULTI_SUBJ_N > 1L) {
         plot_data <- plot_data %>% dplyr::filter(n >= MIN_MULTI_SUBJ_N)
         if (nrow(plot_data) == 0L) {
@@ -138,6 +141,39 @@ mod_longitudinal_server2 <- function(id, metric_label = "OCT") {
           ))
         }
       }
+
+      unit_suffix  <- if (nzchar(meta_info$unit)) paste0(" (", meta_info$unit, ")") else ""
+      hover_unit   <- if (nzchar(meta_info$unit)) paste0(" ", meta_info$unit) else ""
+      y_axis_label <- paste0("Mean Change in ", meta_info$label, " from Baseline", unit_suffix)
+
+      # Dynamically position N= labels per StudyDay based on which visible line is higher
+      plot_data <- plot_data %>%
+        dplyr::arrange(Plot_Group, StudyDay) %>%
+        dplyr::group_by(StudyDay) %>%
+        dplyr::mutate(
+          n_at_day  = dplyr::n(),
+          rank_high = rank(-Mean, ties.method = "first"),
+          txt_pos   = dplyr::case_when(
+            n_at_day == 1L        ~ "top center",
+            rank_high == 1L       ~ "top center",
+            rank_high == n_at_day ~ "bottom center",
+            rank_high %% 2L == 0L ~ "middle right",
+            TRUE                  ~ "middle left"
+          )
+        ) %>%
+        dplyr::ungroup() %>%
+        dplyr::mutate(
+          hover_txt = paste0(
+            "<b>", Plot_Group, "</b>",
+            "<br><b>OCT Measure:</b> ", meta_info$label,
+            if (is_single_participant) paste0("<br><b>Treated Eyes (eye_received_imp):</b> ", Treated_Eyes) else "",
+            "<br><b>Visit(s):</b> ", Visits,
+            "<br><b>Study Day:</b> ", StudyDay,
+            "<br><b>Mean Change:</b> ", sprintf("%.2f%s", Mean, hover_unit),
+            "<br><b>N:</b> ", n
+          )
+        ) %>%
+        dplyr::arrange(Plot_Group, StudyDay)
 
       group_palette <- c(
         "Treated Eyes"   = "#0072B2",
@@ -168,18 +204,15 @@ mod_longitudinal_server2 <- function(id, metric_label = "OCT") {
         "Bilateral (One Eligible Eye): Untreated (Non-Study Eye) OS"      = "#94A3B8"
       )
 
-      unit_suffix  <- if (nzchar(meta_info$unit)) paste0(" (", meta_info$unit, ")") else ""
-      hover_unit   <- if (nzchar(meta_info$unit)) paste0(" ", meta_info$unit) else ""
-      y_axis_label <- paste0("Mean Change in ", meta_info$label, " from Baseline", unit_suffix)
-
-      groups_in_plot <- unique(plot_data$Plot_Group)
+      groups_in_plot <- unique(as.character(plot_data$Plot_Group))
       p <- plotly::plot_ly()
 
       for (idx in seq_along(groups_in_plot)) {
         grp_name     <- groups_in_plot[idx]
-        grp_df       <- plot_data %>% dplyr::filter(Plot_Group == grp_name)
+        grp_df       <- plot_data %>%
+          dplyr::filter(Plot_Group == grp_name) %>%
+          dplyr::arrange(StudyDay)
         grp_col      <- if (grp_name %in% names(group_palette)) unname(group_palette[grp_name]) else "#334155"
-        txt_pos      <- if (idx %% 2L == 1L) "top center" else "bottom center"
         is_non_study <- grepl("\\(Non-Study Eye\\)", grp_name)
         line_dash    <- if (is_single_participant && is_non_study) "dash" else "solid"
 
@@ -193,22 +226,17 @@ mod_longitudinal_server2 <- function(id, metric_label = "OCT") {
             mode         = "lines+markers+text",
             line         = list(color = grp_col, width = 2.4, dash = line_dash),
             marker       = list(color = grp_col, size = 7),
-            text         = ~paste0("N=", n),
-            textposition = txt_pos,
+            text         = paste0("N=", grp_df$n),
+            textposition = grp_df$txt_pos,
             textfont     = list(size = 10, color = grp_col),
-            hovertext    = ~paste0(
-              "<b>", grp_name, "</b>",
-              "<br><b>OCT Measure:</b> ", meta_info$label,
-              if (is_single_participant) paste0("<br><b>Treated Eyes (eye_received_imp):</b> ", Treated_Eyes) else "",
-              "<br><b>Visit(s):</b> ", Visits,
-              "<br><b>Study Day:</b> ", StudyDay,
-              "<br><b>Mean Change:</b> ", sprintf("%.2f%s", Mean, hover_unit),
-              "<br><b>N:</b> ", n
-            ),
+            hovertext    = grp_df$hover_txt,
             hoverinfo    = "text",
+            cliponaxis   = FALSE,
             inherit      = FALSE
           )
       }
+
+
 
       p <- p %>%
         plotly::layout(

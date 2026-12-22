@@ -13,10 +13,27 @@ library(bslib)
 library(haven)
 library(paws.storage)
 
-source("config.R")
+config_env <- new.env(parent = globalenv())
+source("config.R", local = config_env)
+if (length(config_env) > 0L) {
+  list2env(as.list(config_env, all.names = TRUE), envir = environment())
+}
+
+is_test <- isTRUE(config_env$TEST)
+is_prod <- isTRUE(config_env$PROD)
+
+if (is_test && is_prod) {
+  stop("Configuration error in config.R: TEST and PROD cannot both be TRUE.")
+} else if (is_prod) {
+  s3_prefix <- "GTM_Inventory_datasets/Prod"
+} else if (is_test) {
+  s3_prefix <- "GTM_Inventory_datasets/Staging-Prod"
+} else {
+  stop("Configuration error in config.R: Set either TEST <- TRUE or PROD <- TRUE.")
+}
 
 s3_bucket <- "emmes.crid.rshiny"
-s3_prefix <- "GTM_Inventory_datasets/Staging-Prod"
+
 
 # Optional admin passcode read from environment variable (e.g., in .Renviron or Posit Connect)
 ADMIN_PASSCODE <- Sys.getenv("GTM_ADMIN_PASSCODE", unset = "")

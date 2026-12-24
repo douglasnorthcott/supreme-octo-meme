@@ -1,0 +1,51 @@
+observeEvent(input$select_participant_global, {
+  
+  if (is.null(input$subjectComp))
+    return()
+  
+  choices <- isolate(unique(pat_comp()$PATID))
+  selected <- input$select_participant_global
+  
+  # Ignore the global "All Participants" option
+  if ("All Participants" %in% selected)
+    return()
+  
+  # Keep only participants that exist in subjectComp choices
+  valid <- selected[selected %in% choices]
+  
+  if (length(valid) == 0)
+    return()
+  
+  updateSelectInput(
+    session,
+    "subjectComp",
+    selected = valid
+  )
+  
+})
+
+observeEvent(input$select_participant_global, {
+  
+  if (is.null(input$subjectet))
+    return()
+  
+  choices <- isolate(unique(ds_et()$PATID))
+  selected <- input$select_participant_global
+  
+  # Ignore "All Participants"
+  if ("All Participants" %in% selected)
+    return()
+  
+  # Keep only valid PATIDs for this page
+  valid <- selected[selected %in% choices]
+  
+  if (length(valid) == 0)
+    return()
+  
+  updateSelectInput(
+    session,
+    "subjectet",
+    selected = valid
+  )
+  
+})

@@ -1,0 +1,2022 @@
+
+
+#("./data/Participant_status_comp.R")
+
+#### loading in the datasets
+
+enroll.rawps <-  reactive({
+  req(input$select_study_global)
+  req(nzchar(input$select_study_global))
+  z <-  dbGetQuery(
+    sqlconnection(),
+    glue::glue_sql(
+      "SELECT * FROM enroll WHERE prot = {input$select_study_global}",
+      .con = sqlconnection()
+      
+    )) %>%
+    rename_with(toupper) %>%
+    mutate(across(where(is.character), ~trimws(.))) %>% 
+    subset(select = c(PROTSEG, PATID, TRTSHOWN, ENRLDATE))
+  
+  if(TEST) {
+    z <- z %>% filter(PATID %in% patids)
+  }
+  
+  selected <- input$select_participant_global
+  
+  if (is.null(selected) ||
+      length(selected) == 0 ||
+      "All Participants" %in% selected) {
+    return(z)
+  }
+  
+  
+  
+  return(z)
+})
+
+ds1compps <-  reactive({
+  req(input$select_study_global)
+  req(nzchar(input$select_study_global))
+  z <-  dbGetQuery(
+    sqlconnection(),
+    glue::glue_sql(
+      "SELECT * FROM ds1 WHERE prot = {input$select_study_global}",
+      .con = sqlconnection()
+      
+    )) %>%
+    rename_with(toupper) %>%
+    mutate(across(where(is.character), ~trimws(.))) %>% left_join(enroll.rawps(), by = c("PROTSEG",  "PATID", "ENRLDATE"))
+  
+  if(TEST) {
+    z <- z %>% filter(PATID %in% patids)
+  }
+  
+  selected <- input$select_participant_global
+  
+  if (is.null(selected) ||
+      length(selected) == 0 ||
+      "All Participants" %in% selected) {
+    return(z)
+  }
+  
+  return(z)
+})
+
+
+ds2compps <-  reactive({
+  req(input$select_study_global)
+  req(nzchar(input$select_study_global))
+  z <-  dbGetQuery(
+    sqlconnection(),
+    glue::glue_sql(
+      "SELECT * FROM ds2 WHERE prot = {input$select_study_global}",
+      .con = sqlconnection()
+      
+    )) %>%
+    rename_with(toupper) %>%
+    mutate(across(where(is.character), ~trimws(.))) %>% left_join(enroll.rawps(), by = c("PROTSEG", "PATID", "ENRLDATE"))
+  
+  if(TEST) {
+    z <- z %>% filter(PATID %in% patids)
+  }
+  selected <- input$select_participant_global
+  
+  if (is.null(selected) ||
+      length(selected) == 0 ||
+      "All Participants" %in% selected) {
+    return(z)
+  }
+  
+  
+  return(z)
+})
+
+
+
+zv4ps <-  reactive({
+  req(input$select_study_global)
+  req(nzchar(input$select_study_global))
+  z <-  dbGetQuery(
+    sqlconnection(),
+    glue::glue_sql(
+      "SELECT * FROM zv4 WHERE prot = {input$select_study_global}",
+      .con = sqlconnection()
+      
+    )) %>%
+    rename_with(toupper) %>%
+    mutate(across(where(is.character), ~trimws(.))) 
+  
+  if(TEST) {
+    z <- z %>% filter(PATID %in% patids)
+  }
+  
+  selected <- input$select_participant_global
+  
+  if (is.null(selected) ||
+      length(selected) == 0 ||
+      "All Participants" %in% selected) {
+    return(z)
+  }
+  
+  return(z)
+})
+
+
+
+
+#######Filter the datasets to the needed data
+pat_comp <- reactive({
+  
+  pat_compa <- ds1compps() %>%
+    filter(PROTSEG %in% c("A", "B", "4"), DS1STAT == 1) %>%
+    mutate(
+      diff1 = as.numeric(difftime(DS1DT, ENRLDATE, units = "days")) + 1
+    ) %>%
+    left_join(
+      sitenames_global,
+      by = c("SITE" = "SITECODE")
+    )
+  
+  pat_compa
+})
+ds1 <- reactive({
+  ds1a <- ds1compps()
+  ds1a$diff <- as.numeric(difftime(ds1a$DS1DT, ds1a$ENRLDATE, units = "days"))
+  
+  ds1a
+})
+
+
+ds3 <- reactive({
+  
+  ds3a <- ds1compps() %>% filter(PROTSEG %in% c("A", "B", "4")   & DS1STAT == 2)
+  ds3a$diff <- as.numeric(difftime(ds3a$DS1DT, ds3a$ENRLDATE, units = "days")) + 1
+  ds3a
+})
+
+ds2s <- reactive({
+  req(ds2compps())
+  
+  ds2a <-ds2compps() %>% filter(PROTSEG %in% c("A", "B", "4")  )
+  
+  ds2a$diff <- as.numeric(difftime(ds2a$DS2DSDT, ds2a$ENRLDATE, units = "days")) + 1
+  
+  ds2a$DS1DT  <- ds2a$DS2DSDT
+  ds2a$DS1ETRSN  <- ds2a$DS2DSRSN
+  
+  return(ds2a)
+  
+})
+
+########### Create the Day Count Column
+
+
+DATADICT_23024 <- read_sas(
+  "./data/23024/datadict.sas7bdat",
+  col_select = c(FIELD_NAME, CODELIST)
+)
+
+CODELIST_23024 <- read_sas(
+  "./data/23024/codelist.sas7bdat",
+  col_select = c(LISTNAME, VALUE, LABEL)
+)
+### Set the datasets to be merged and bind them together
+
+
+ds_main <- reactive({
+  
+  req(
+    (nrow(ds3()) > 0) || (nrow(ds2s()) > 0),
+    sitenames_global
+  )
+  
+  
+  ds_maina <- bind_rows(ds3(), ds2s()) %>%
+    left_join(
+      sitenames_global,
+      by = c("SITE" = "SITECODE")
+    ) %>%
+    mutate(
+      category = if_else(
+        DS1STAT == 2,
+        "Early Termination",
+        "Treatment Discontinued",
+        missing = "Treatment Discontinued"
+      )
+    )
+  
+  
+  # Load datasets with selected columns
+  datadict <- read_sas(
+    "./data/23024/datadict.sas7bdat",
+    col_select = c(FIELD_NAME, CODELIST)
+  )
+  
+  codelist <- read_sas(
+    "./data/23024/codelist.sas7bdat",
+    col_select = c(LISTNAME, VALUE, LABEL)
+  )
+  
+  # Extract relevant CODELIST name
+  code_list_name <- datadict %>%
+    filter(FIELD_NAME == "DS2DSRSN") %>%
+    pull(CODELIST)
+  
+  # Filter and rename relevant codes
+  codelist1 <- codelist %>%
+    filter(LISTNAME == code_list_name) %>%
+    rename(Code = VALUE, Reason = LABEL)
+  
+  # Merge and assign termination reason
+  ds_maina <- ds_maina %>%
+    left_join(codelist1, by = c("DS1ETRSN" = "Code")) %>%
+    mutate(
+      `Reason for Early Termination or Treatment Discontinuation` =
+        coalesce(Reason, "Additional Options Listed Below")
+    )
+  
+  ds_maina <- ds_maina %>%
+    mutate(
+      `Reason for Early Termination or Treatment Discontinuation` =
+        paste0(
+          `Reason for Early Termination or Treatment Discontinuation`,
+          ","
+        )
+    )
+  
+  ds_maina$TRTSHOWN <- ifelse(
+    is.na(ds_maina$TRTSHOWN), "NA",
+    substr(ds_maina$TRTSHOWN, 9, 10)
+  )
+  
+  ds_maina$TRTSHOWN <- ifelse(
+    ds_maina$TRTSHOWN == "", "NA", ds_maina$TRTSHOWN
+  )
+  
+  ds_maina <- ds_maina %>%
+    mutate(
+      `Reason for Early Termination or Treatment Discontinuation` =
+        pmap_chr(
+          list(
+            `Reason for Early Termination or Treatment Discontinuation`,
+            DS2RSNSP, DS2AENUM, DS1ETRSP, DS1AENUM
+          ),
+          ~ {
+            x <- na.omit(c(...))
+            if (length(x) == 0) NA_character_ else str_c(x, collapse = " ")
+          }
+        )
+    )
+  
+  
+  
+  ds_maina
+})
+
+ds_et <- reactive({
+  ds_main()
+})
+
+ds_main_b1 <- reactive({
+  ds_main()
+})
+
+
+sum_overall1 <- reactive({
+  
+  bind_rows(pat_comp(), ds_main()) %>%
+    count(SITENAME, name = "Overalln")
+})
+############### Observe Events to help tab panels sync in UI
+observeEvent(input$box_clicked2, {
+  updateTabsetPanel(session, "tabscomp", selected =  input$box_clicked2)
+})
+
+observeEvent(input$tabscomp, {
+  updateTabsetPanel(session, "box_clicked2", selected =  input$tabscomp)
+}) 
+
+TD_count <- reactive({
+  
+  ds_main() %>% filter(category == "Treatment Discontinued")
+})
+#  nrow(TD_count)
+dt_comp_cols <- reactive({
+  
+  filtered <- filtered_dataset_comp() 
+  filtered$diff1 <- filtered$diff1 
+  filtered$Sortdate <-as.Date(filtered$ENRLDATE, format = "%d%b%Y")
+  filtered$Sortdate2 <-as.Date(filtered$DS1DT, format = "%d%b%Y")
+  filtered <- filtered %>% subset(select = c(SITENAME, PATID, TRTSHOWN, ENRLDATE, DS1DT, diff1, Sortdate, Sortdate2))
+  names(filtered) <- c('Site', 'Participant ID', "Cohort", 'Registration Date',  	
+                       'Completion Date',
+                       'Study Day', "Registration Date UTC", "Completion Date UTC")
+  
+  filtered$`Study Day` <- filtered$`Study Day`
+  
+  
+  return(filtered)
+})
+
+observeEvent(input$radio, {
+  if (input$radio == "compl")
+    updateTabsetPanel(session, "tabscomp", selected =  "Box 1b")
+}) 
+
+observeEvent(input$radio, {
+  if (input$radio == "early_term")
+    updateTabsetPanel(session, "tabscomp", selected =  "Box 2b")
+}) 
+
+observeEvent(input$radio, {
+  if (input$radio == "TD")
+    updateTabsetPanel(session, "tabscomp", selected =  "Box 2b")
+})
+
+
+
+########################## Data Table Render for Patient Completion
+output$comp1 <- DT::renderDataTable({
+  req(dt_comp_cols())
+  datatable(
+    dt_comp_cols(),
+    # colnames = getcolnames_IndSubjcomp(),
+    escape = 1,
+    #filter = "top",
+    rownames = FALSE,
+    extensions = c('ColReorder', 'Buttons'), 
+    class = 'table-bordered',
+    selection = 'none',
+    options = list(
+      
+      dom = '<"top"l<"dt-top-right"fBp>>rt<"bottom"ip>',
+      #dom = 'Bfrtip',
+      orientation ='landscape',
+      pageLength = 25,
+      #search = list(regex = TRUE, caseInsensitive = TRUE),
+      lengthMenu = list(c(10, 25, 50, 100, -1), c("10","25","50","100","All")), #options for # of records displayed
+      
+      buttons = list(#"colvis",
+        list(extend = 'csvHtml5',
+             
+             exportOptions = list(columns =":visible"),
+             text ='<i class = "fa fa-download"></i> csv',
+             title = paste0(selected_study(),
+                            '_Participant_Completion_Listing',
+                            format(Sys.time(), "_%Y%m%d"))
+        )),
+      #Make Button right aligned
+      initComplete = JS(
+        "function(settings, json) {",
+        "$(this.api().table().container()).find('.dt-buttons').css('float', 'right');",  # Align buttons to the right
+        "}"
+      ),
+      columnDefs = list(
+        list(visible = FALSE, targets = c(6,7)),
+        list(orderData = 6, targets = 3),
+        list(orderData = 7, targets = 4)
+        
+      )
+      
+    )
+  )
+},
+server = FALSE)
+
+############################UI Render for Datatable
+
+output$comp1tab <- renderUI({
+  list(
+    
+    column(12, tags$div(id = 'Panel1comp',
+                        
+                        DTOutput('comp1'))))
+  
+})
+
+###########################filter box for Participants Completion 
+
+pat_comp1 <- reactive({
+  
+  filtered1 <- pat_comp()
+  #filtered1 <- filtered1 %>% filter(PROT.x %in% input$select_study_global)
+  
+  filtered1$TRTSHOWN <- ifelse(
+    is.na(filtered1$TRTSHOWN), "NA",
+    substr(filtered1$TRTSHOWN, 9,10))
+  
+  filtered1$TRTSHOWN <- ifelse(
+    filtered1$TRTSHOWN == "", "NA", filtered1$TRTSHOWN)
+  
+  if (input$select_cohort_global == "Part 1: SAD") {
+    filtered1 <- filtered1 %>% filter(PROTSEG %in% c("A", "4"))
+  }
+  
+  if (input$select_cohort_global == "Part 2: MAD") {
+    filtered1 <- filtered1 %>% filter(PROTSEG %in% "B")
+  }
+  return(filtered1)
+  
+})
+
+ds_et1 <- reactive({
+  
+  req(ds_main(), input$select_cohort_global)
+  
+  primarydisc <- ds_main() %>%
+    filter(!is.na(DS1ETRSN))
+  
+  filtered1 <- primarydisc
+  #%>%
+  # filter(PROT.x %in% input$select_study_global)
+  
+  if (input$select_cohort_global == "Part 1: SAD") {
+    filtered1 <- filtered1 %>% filter(PROTSEG %in% c("A", "4"))
+  }
+  
+  if (input$select_cohort_global == "Part 2: MAD") {
+    filtered1 <- filtered1 %>% filter(PROTSEG == "B")
+  }
+  
+  filtered1
+})
+
+
+
+
+output$comp1Filter <- renderUI({
+  
+  
+  
+  desired_order <- c("S1", "S2", "S3", "S4", "S5","S6", "M1","M2", "M3", "M4", "M5")
+  
+  available_visits <- unique(pat_comp1()$TRTSHOWN)
+  
+  ordered_visits <- desired_order[desired_order %in% available_visits]
+  
+  available_visits1 <- unique(ds_et1()$TRTSHOWN)
+  
+  ordered_visits1 <- desired_order[desired_order %in% available_visits1]
+  
+  
+  switch(input$tabscomp,
+         "Box 1b"= tags$div(id = 'resetpatComp', 
+                            box(width = NULL, 
+                                collapsible = TRUE,
+                                collapsed = F,
+                                title = "Participant Completion Filters", status = "primary", solidHeader = TRUE,
+                                tags$div(class = 'field-select',selectInput('pat_comp_cohort', 'Cohort', 
+                                                                            choices = c("All", ordered_visits),
+                                                                            multiple = TRUE, selected = "All")),
+                                
+                                # Subject ID
+                                tags$div(class = 'field-select',selectInput('subjectComp', 'Participant ID', 
+                                                                            choices = c("All", unique(pat_comp()$PATID)),
+                                                                            multiple = TRUE, selected = "All")),
+                                # Subject ID
+                                #tags$div(class = 'field-select',selectInput('enroll_dt_comp', 'Registration Date', 
+                                #                                            choices = c("All", unique(format(pat_comp()$ENRLDATE, "%d%b%Y" ))),
+                                #                                            multiple = TRUE, selected = "All")),
+                                
+                                dateRangeInput('enroll_dt_comp', 'Registration Date',
+                                               start = min(pat_comp()$ENRLDATE), end = max(pat_comp()$ENRLDATE), 
+                                               format = "ddMyyyy"),
+                                
+                                dateRangeInput('end_dt_comp', 'Study Completion Date',
+                                               start = min(pat_comp()$DS1DT), end = max(pat_comp()$DS1DT), 
+                                               format = "ddMyyyy"),
+                                
+                                
+                                
+                                
+                                
+                                # tags$div(class = 'field-select',selectInput('end_dt_comp', 'Study Completion Date', 
+                                #                                              choices = c("All", unique(format(pat_comp()$DS1DT, "%d%b%Y"))),
+                                #                                              multiple = TRUE, selected = "All")),
+                                
+                                tags$div(class = 'field-select',selectInput('diff_comp', 'Study Completion Day', 
+                                                                            
+                                                                            choices = c("All", unique(pat_comp()$diff1)),
+                                                                            
+                                                                            multiple = TRUE, selected = "All")),
+                                
+                                
+                                
+                                
+                                # Reset button
+                                tags$div(width = 10, class = 'rightAlign', 
+                                         actionButton(inputId="reset_pat_comp", label="Reset Filters")),
+                                br(),
+                                
+                                
+                            )# box
+         ),
+         
+         ################### Filter Box for ET and DT
+         "Box 2b"= tags$div(id = 'resetDivet', 
+                            box(width = NULL, 
+                                collapsible = TRUE,
+                                collapsed = F,
+                                title = "Early Termination & Discontinued Treatment Filters", status = "primary", solidHeader = TRUE,
+                                
+                                
+                                
+                                
+                                
+                                tags$div(class = 'field-select',selectInput('et_cohort', 'Cohort', 
+                                                                            choices = c("All",  ordered_visits1),
+                                                                            multiple = TRUE, selected = "All")),
+                                # Subject ID
+                                tags$div(class = 'field-select',selectInput('subjectet', 'Participant ID', 
+                                                                            choices = c("All", unique(ds_et()$PATID)),
+                                                                            multiple = TRUE, selected = "All")),
+                                # Registration Date
+                                # tags$div(class = 'field-select',selectInput('enroll_et', 'Registration Date', 
+                                #                                              choices = c("All", unique(format(ds_et()$ENRLDATE, "%d%b%Y"))),
+                                #                                             multiple = TRUE, selected = "All")),
+                                tags$div(class = 'field-select',dateRangeInput('enroll_et', 'Registration Date', 
+                                                                               start = min(ds_et()$ENRLDATE), end = max(ds_et()$ENRLDATE),
+                                                                               format = "ddMyyyy")),
+                                
+                                tags$div(class = 'field-select',selectInput('categoryet', 'Category', 
+                                                                            choices = c("All", unique(ds_et()$category)),
+                                                                            multiple = TRUE, selected = "All")),
+                                
+                                
+                                tags$div(class = 'field-select',dateRangeInput('end_et', 'Study End Date', 
+                                                                               start = min(ds_et()$DS1DT), end = max(ds_et()$DS1DT),
+                                                                               format = "ddMyyyy")),
+                                
+                                
+                                tags$div(class = 'field-select',selectInput('reason_et', 'Reason', 
+                                                                            choices = c("All", 
+                                                                                        unique(ds_et()$`Reason for Early Termination or Treatment Discontinuation`)),
+                                                                            multiple = TRUE, selected = "All")),
+                                tags$div(class = 'field-select',selectInput('diff_et', 'Study Day', 
+                                                                            choices = c("All", unique(ds_et()$diff)),
+                                                                            multiple = TRUE, selected = "All")),
+                                
+                                
+                                
+                                
+                                # Reset button
+                                tags$div(width = 10, class = 'rightAlign', 
+                                         actionButton(inputId="reset_et1", label="Reset Filters")),
+                                br(),
+                                
+                                
+                            )# box
+         )
+  )
+  
+})
+
+observeEvent(input$select_participant_global, {
+  
+  if (is.null(input$subjectComp))
+    return()
+  
+  choices <- isolate(unique(pat_comp()$PATID))
+  selected <- input$select_participant_global
+  
+  # Ignore the global "All Participants" option
+  if ("All Participants" %in% selected)
+    return()
+  
+  # Keep only participants that exist in subjectComp choices
+  valid <- selected[selected %in% choices]
+  
+  if (length(valid) == 0)
+    return()
+  
+  updateSelectInput(
+    session,
+    "subjectComp",
+    selected = valid
+  )
+  
+})
+
+observeEvent(input$select_participant_global, {
+  
+  if (is.null(input$subjectet))
+    return()
+  
+  choices <- isolate(unique(ds_et()$PATID))
+  selected <- input$select_participant_global
+  
+  # Ignore "All Participants"
+  if ("All Participants" %in% selected)
+    return()
+  
+  # Keep only valid PATIDs for this page
+  valid <- selected[selected %in% choices]
+  
+  if (length(valid) == 0)
+    return()
+  
+  updateSelectInput(
+    session,
+    "subjectet",
+    selected = valid
+  )
+  
+})
+
+
+auto_deselect_all(input, session, "subjectComp")                 
+
+auto_deselect_all(input, session, "end_dt_comp") 
+auto_deselect_all(input, session, "diff_comp") 
+
+auto_deselect_all(input, session, "subjectet")
+auto_deselect_all(input, session, "enroll_et")
+auto_deselect_all(input, session, "categoryet")
+auto_deselect_all(input, session, "end_et")
+auto_deselect_all(input, session, "reason_et")
+auto_deselect_all(input, session, "diff_et")
+auto_deselect_all(input, session, "et_cohort")
+auto_deselect_all(input, session, "pat_comp_cohort")
+
+
+# Define reactive data and render functions for Box 1
+primary_dataset_comp1 <- reactive({
+  
+  #  shiny::validate(need(selected_study(), message=FALSE))
+  #  shiny::validate(need(input$select_sites_global, message=FALSE))
+  primarydisc <- pat_comp()
+  primarydisc$TRTSHOWN <- ifelse(
+    is.na(primarydisc$TRTSHOWN), "NA",
+    substr(primarydisc$TRTSHOWN, 9,10))
+  
+  primarydisc$TRTSHOWN <- ifelse(
+    primarydisc$TRTSHOWN == "", "NA", primarydisc$TRTSHOWN)
+  
+  return(primarydisc)
+})
+############################
+##### Filter for box 1
+###########################
+
+
+filtered_dataset_comp <- reactive({
+  ##  shiny::validate(need(selected_study(), message=FALSE))
+  ##  shiny::validate(need(input$select_sites_global, message=FALSE))
+  req(primary_dataset_comp1())
+  
+  # Filter datasets based on input (except Site--filter that before the graphs)
+  filtered1 <- primary_dataset_comp1()
+  
+  # filtered1 <- filtered1 %>% filter(# %in% input$select_study_global)
+  if (input$select_cohort_global == "Part 1: SAD") {
+    filtered1 <- filtered1 %>% filter(PROTSEG %in% c("A", "4"))
+  }
+  
+  if (input$select_cohort_global == "Part 2: MAD") {
+    filtered1 <- filtered1 %>% filter(PROTSEG %in% "B")
+  }
+  
+  
+  
+  
+  if(!("All" %in% input$pat_comp_cohort)){
+    filtered1 <- filtered1 %>% filter(TRTSHOWN %in% input$pat_comp_cohort )  
+  }
+  
+  if (!("All Sites" %in% input$select_sites_global)) {
+    filtered1 <- filtered1 %>% filter(SITENAME.x %in% input$select_sites_global)
+  }
+  
+  if (!("All" %in% input$subjectComp)){
+    
+    
+    filtered1 <- filtered1 %>% filter(PATID %in% input$subjectComp)
+  }
+  
+  #  if (!("All" %in% input$enroll_dt_comp)) {
+  #    filtered1 <- filtered1 %>% filter(format(ENRLDATE, "%d%b%Y") %in% input$enroll_dt_comp)
+  
+  #  }
+  
+  filtered1 <- filtered1  %>%
+    filter(ENRLDATE >= input$enroll_dt_comp[1] & ENRLDATE <= input$enroll_dt_comp[2])
+  filtered1$ENRLDATE <- format(filtered1$ENRLDATE, "%d%b%Y")
+  
+  filtered1 <- filtered1  %>%
+    filter(DS1DT >= input$end_dt_comp[1] & DS1DT <= input$end_dt_comp[2])
+  filtered1$DS1DT <- format(filtered1$DS1DT, "%d%b%Y")
+  
+  #  if (!("All" %in% input$end_dt_comp)) {
+  #    filtered1 <- filtered1 %>% filter(format(DS1DT, "%d%b%Y") %in% input$end_dt_comp)
+  
+  #  }
+  #  filtered1$DS1DT <- format(filtered1$DS1DT, "%d%b%Y")
+  req(input$diff_comp)
+  
+  
+  if (
+    length(input$diff_comp) > 0 &&
+    !("All" %in% input$diff_comp)
+  ) {
+    
+    diff_vals <- suppressWarnings(as.numeric(input$diff_comp))
+    diff_vals <- diff_vals[!is.na(diff_vals)]
+    
+    if (length(diff_vals) > 0) {
+      filtered1 <- filtered1 %>%
+        filter(diff1 %in% diff_vals)
+    }
+    
+  }
+  
+  
+  # filtered1 <- filtered1 %>% subset(select = c( PATID, VISNO, SN, ST, SP, CS1SECRS))
+  
+  return(filtered1)
+  
+})
+
+
+observe({
+  cat("diff_comp:", input$diff_comp, "\n")
+  cat("diff_vals:", as.numeric(input$diff_comp), "\n")
+})
+
+
+# Main Value Box (Left) With filter conditions 
+
+rct_pct_comp1 <- reactive({
+  req(filtered_dataset_comp())
+  
+  if(input$radio == 'compl' ){
+    com_graphsite1 <- filtered_dataset_comp() %>%
+      group_by(SITENAME)%>%
+      tally()
+    
+    com_graphprim <- ds_main() %>%
+      filter(SITENAME %in% input$select_sites_global)
+    
+    if ("All Sites" %in% input$select_sites_global) {
+      
+      percent <- round(sum(com_graphsite1[2])/(sum(com_graphsite1[2]) + nrow(ds_main())) * 100)}
+    
+    else {
+      
+      
+      percent <- round(sum(com_graphsite1[2])/(sum(com_graphsite1[2]) + nrow(com_graphprim)) * 100)}
+    
+    
+    return(percent)}
+  else if (input$radio == 'early_term'){
+    
+    com_graphsite2 <- filtered_dataset_et() %>%
+      filter(category == "Early Termination") %>%
+      group_by(SITENAME)%>%
+      tally()
+    
+    
+    if ("All Sites" %in% input$select_sites_global) {  
+      
+      percent <- round((sum(com_graphsite2[2]) /(nrow(pat_comp()) + nrow(ds_main())))*100, digits = 1)}
+    
+    else {
+      
+      com_graphprim1 <- ds_main() %>%
+        filter(SITENAME.x %in% input$select_sites_global)
+      com_graphprim2 <- pat_comp() %>%
+        filter(SITENAME.x %in% input$select_sites_global)
+      
+      percent <- round(sum(com_graphsite2[2])/(nrow(com_graphprim2) + nrow(com_graphprim1)) * 100, digits = 1)}
+    
+    return(percent)} 
+  
+  else if (input$radio == 'TD'){
+    com_graphsite3 <- nrow(filtered_dataset_et()$PATID)
+    com_graphsite3_1 <- filtered_dataset_et() %>%
+      filter(category == "Treatment_Discontinued") %>%
+      group_by(SITENAME)%>%
+      tally()
+    
+    if ("All Sites" %in% input$select_sites_global) {  
+      
+      percent <- round((com_graphsite3 /(nrow(pat_comp()) + nrow(ds_main())))*100, digits = 1)}
+    
+    else {
+      
+      com_graphprim3 <- ds_main() %>%
+        filter(SITENAME.x %in% input$select_sites_global)
+      com_graphprim4 <- pat_comp() %>%
+        filter(SITENAME.x %in% input$select_sites_global)
+      
+      percent <- round(com_graphsite3/(nrow(com_graphprim3) + nrow(com_graphprim4)) * 100, digits = 1)}
+    
+    return(percent) }
+  
+})
+
+################################################################################
+##### Render UI for the Left  ValueBox
+################################################################################
+
+output$completion <- renderUI({
+  req(filtered_dataset_comp())
+  
+  
+  req(filtered_dataset_et())
+  
+  
+  if(input$radio == 'compl' ){
+    div(
+      class = "value-box-pc",
+      div(class = "main-title-pc",nrow(filtered_dataset_comp()), " Completions"),
+      div(class = "subtitle-pc", length(unique(filtered_dataset_comp()$PATID)), "Unique Participants"),
+      div(class = "secondary-title-pc", 
+          if (nrow(filtered_dataset_comp()) == 0) {
+            0
+          } else {
+            
+            round(median(filtered_dataset_comp()$diff1),0)}, " Median Days to Completion"),
+      div(class = "subtitle-pc",rct_pct_comp1(),"% Completions of Site Total")
+    )
+    
+    
+  }else if (input$radio == 'early_term' ){
+    z <- rct_etdt_graph1Val()
+    et <-  z %>% filter(category == "Early Termination") 
+    
+    med <- filtered_dataset_et()  %>% filter(category == "Early Termination")
+    div(
+      class = "value-box-pc",
+      div(class = "main-title-pc",nrow(et), " Early Terminations"),
+      div(class = "subtitle-pc", length(unique(et$PATID)), "Unique Participants"),
+      div(class = "secondary-title-pc", round(median(med$diff,0)), " Median Days to Early Termination"),
+      div(class = "subtitle-pc",rct_pct_comp1(),' % Early Terminations of Sites Total')
+    )
+  } else if(input$radio == 'TD' ){
+    z <- rct_etdt_graph1Val()
+    et <-  z %>% filter(category == "Treatment Discontinued")
+    med <- filtered_dataset_et()  %>% filter(category == "Treatment Discontinued")
+    div(
+      class = "value-box-pc",
+      div(class = "main-title-pc",nrow(et), " Treatment Discontinuation"),
+      div(class = "subtitle-pc", length(unique(et$PATID)), "Unique Participants"),
+      div(class = "secondary-title-pc", round(median(med$diff,0)), " Median Days to Treatment Discontinuation"),
+      div(class = "subtitle-pc",round((nrow(et)/((nrow(filtered_dataset_et())+nrow(filtered_dataset_comp()))))*100),' % Treatment Discontinuations of Sites Total')
+    )
+    
+  } 
+  
+})
+
+
+
+############# Rendering of Text for Site in Value Box 
+
+output$box_comp_text <- renderText({
+  
+  if ("All" %in% input$categoryet | input$tabscomp == 'Box 1b') {
+    HTML("All Early Terminations and Treatment Discontinuations")
+  }else {
+    HTML(input$categoryet)
+    
+  }
+})
+
+########## Data filtering for Early termination
+
+
+filtered_dataset_et <- reactive({
+  ##  shiny::validate(need(selected_study(), message=FALSE))
+  shiny::validate(need(input$select_sites_global, message=FALSE))
+  req(ds_main())
+  
+  
+  # Filter datasets based on input (except Site--filter that before the graphs)
+  filtered1 <- ds_main()
+  
+  # filtered1 <- filtered1 %>% filter(PROT.x %in% input$select_study_global)
+  
+  if (input$select_cohort_global == "Part 1: SAD") {
+    filtered1 <- filtered1 %>% filter(PROTSEG %in% c("A", "4"))
+  }
+  
+  if (input$select_cohort_global == "Part 2: MAD") {
+    filtered1 <- filtered1 %>% filter(PROTSEG %in% "B")
+  }
+  
+  
+  if(!("All" %in% input$et_cohort)){
+    filtered1 <- filtered1 %>% filter(TRTSHOWN %in% input$et_cohort )  
+  }
+  
+  if (!("All Sites" %in% input$select_sites_global)) {
+    filtered1 <- filtered1 %>% filter(SITENAME.x %in% input$select_sites_global)
+  }
+  
+  if (!("All" %in% input$subjectet)){
+    
+    
+    filtered1 <- filtered1 %>% filter(PATID %in% input$subjectet)
+  }
+  if (!("All" %in% input$categoryet)) {
+    filtered1 <- filtered1 %>% filter(category %in% input$categoryet)
+    
+  }
+  
+  
+  filtered1 <- filtered1  %>%
+    filter(ENRLDATE >= input$enroll_et[1] & ENRLDATE <= input$enroll_et[2])
+  filtered1$ENRLDATE <- format(filtered1$ENRLDATE, "%d%b%Y")
+  
+  
+  filtered1 <- filtered1  %>%
+    filter(DS1DT >= input$end_et[1] & DS1DT <= input$end_et[2])
+  filtered1$DS1DT <- format(filtered1$DS1DT, "%d%b%Y")
+  
+  if (!("All" %in% input$diff_et)) {
+    filtered1 <- filtered1 %>% filter(diff %in% input$diff_et)
+  }
+  if (!("All" %in% input$reason_et)) {
+    filtered1 <- filtered1 %>% filter(`Reason for Early Termination or Treatment Discontinuation` %in% input$reason_et)
+  }
+  
+  
+  return(filtered1)
+})
+
+## Selecting columns for Early Termination and Treatment discontinuation
+
+tab_cols_et <- reactive({
+  
+  
+  # Get base dataset
+  df <- filtered_dataset_et()
+  
+  # ---- 0-row safety --------------------------------------------------
+  # If no rows, return an EMPTY data frame with EXPECTED COLUMNS
+  if (is.null(df) || !is.data.frame(df) || nrow(df) == 0) {
+    
+    return(
+      tibble::tibble(
+        Site = character(),
+        `Participant ID` = character(),
+        Cohort = character(),
+        `Registration Date` = character(),
+        Category = character(),
+        `Early Termination or Treatment Discontinuation Date` = character(),
+        `Reason for Early Termination or Treatment Discontinuation` = character(),
+        `Study Day` = numeric(),
+        `Number of Doses Received` = numeric(),
+        `Registration Date UTC` = as.Date(character()),
+        `Early Termination or Treatment Discontinuation Date UTC` = as.Date(character())
+      )
+    )
+  }
+  
+  # ---- Begin transformations ----------------------------------------
+  
+  filtered <- df %>%
+    mutate(
+      Cohort = TRTSHOWN,
+      `Reason for Early Termination or Treatment Discontinuation` =
+        paste0("#", DS1ETRSN, " : ",
+               `Reason for Early Termination or Treatment Discontinuation`)
+    )
+  
+  # ---- Dose counts ---------------------------------------------------
+  zv4etd <- zv4ps() %>%
+    dplyr::select(PATID, ENRLDATE, ZV4AMT) %>%
+    mutate(ENRLDATE = as.character(ENRLDATE)) %>%
+    count(PATID, name = "n")
+  
+  filtered <- filtered %>%
+    left_join(zv4etd, by = "PATID") %>%
+    #  filter(PROT.x %in% input$select_study_global) %>%
+    mutate(
+      n = tidyr::replace_na(n, 0)
+    )
+  
+  # ---- Date handling ------------------------------------------------
+  filtered <- filtered %>%
+    mutate(
+      Sortdate  = as.Date(ENRLDATE, format = "%d%b%Y"),
+      Sortdate2 = as.Date(DS1DT, format = "%d%b%Y")
+    ) %>%
+    arrange(SITENAME)
+  
+  # ---- Column selection & ordering ----------------------------------
+  filtered <- filtered %>%
+    dplyr::select(
+      SITENAME,
+      PATID,
+      Cohort,
+      ENRLDATE,
+      category,
+      DS1DT,
+      `Reason for Early Termination or Treatment Discontinuation`,
+      diff,
+      n,
+      Sortdate,
+      Sortdate2
+    )
+  
+  # ---- Rename columns for DT (final, stable names) ------------------
+  filtered <- filtered %>%
+    rename(
+      Site = SITENAME,
+      `Participant ID` = PATID,
+      `Registration Date` = ENRLDATE,
+      Category = category,
+      `Early Termination or Treatment Discontinuation Date` = DS1DT,
+      `Study Day` = diff,
+      `Number of Doses Received` = n,
+      `Registration Date UTC` = Sortdate,
+      `Early Termination or Treatment Discontinuation Date UTC` = Sortdate2
+    )
+  
+  # ---- Study day: always numeric, always safe ------------------------
+  filtered <- filtered %>%
+    mutate(
+      `Study Day` = as.numeric(`Study Day`) 
+    )
+  
+  filtered
+  
+})
+
+
+# Setting names for Early Termination and Treatment discontinuation
+
+output$pt_et2 <- renderUI({
+  DTOutput("dataTable") 
+  
+})
+
+# Render the datatable for early termination
+
+output$dataTable <- DT::renderDataTable({
+  req(tab_cols_et())
+  
+  datatable(tab_cols_et(),
+            #colnames = getcolnames_IndSubjet(),
+            escape = 1,
+            #filter = "top",
+            rownames = FALSE,
+            extensions = c('ColReorder', 'Buttons'), 
+            class = 'table-bordered',
+            selection = 'none',
+            options = list(
+              dom = '<"top"l<"dt-top-right"fBp>>rt<"bottom"ip>',
+              #dom = 'Bfrtip',
+              orientation ='landscape',
+              pageLength = 25,
+              #search = list(regex = TRUE, caseInsensitive = TRUE),
+              lengthMenu = list(c(10, 25, 50, 100, -1), c("10","25","50","100","All")), #options for # of records displayed
+              
+              buttons = list(
+                list(extend = 'csvHtml5',
+                     exportOptions = list(columns =":visible"),
+                     text ='<i class = "fa fa-download"></i> csv',
+                     title = paste0(selected_study(), '_Early_Termination_Discontinued_Treatment_listing', format(Sys.time(), "_%d%b%Y")))),
+              #Make Button right aligned
+              initComplete = JS(
+                "function(settings, json) {",
+                "$(this.api().table().container()).find('.dt-buttons').css('float', 'right');",  # Align buttons to the right
+                "}"
+              ),
+              columnDefs = list(
+                list(visible = FALSE, targets = c(9, 10)),
+                list(orderData = 9, targets = 3),
+                list(orderData = 10, targets = 5)
+                
+              )
+              
+              
+              
+            )
+  )
+})
+
+## reactive and non reactive data for bar plot
+
+rct_et_vb <- reactive({
+  req(filtered_dataset_et())
+  if (input$tabscomp == "Box 2b"){
+    z <- filtered_dataset_et()
+    #  z <- z %>% filter(PROT.x %in% input$select_study_global)
+    et <-  z %>% filter(category == "Early Termination")
+  }
+  else{
+    z <- ds_main()
+    #   z <- z %>% filter(PROT.x %in% input$select_study_global)
+    et <-  z %>% filter(category == "Early Termination")
+  }
+  return(et)  
+})
+
+rct_dt_vb <- reactive({
+  req(filtered_dataset_et())
+  if (input$tabscomp == "Box 2b"){
+    z <- filtered_dataset_et()
+    dt <-  z %>% filter(category == "Treatment Discontinued")
+    return(dt)} else if (!("All Sites" %in% input$select_sites_global)) {
+      z <- ds_main() %>% filter(SITENAME.x %in% input$select_sites_global)
+      dt <-  z %>% filter(category == "Treatment Discontinued") 
+      return(dt)
+    } else
+      
+    {
+      z <- ds_main() 
+      dt <-  z %>% filter(category == "Treatment Discontinued") 
+      return(dt)
+      
+    }
+})
+
+
+################################################################################
+###### Top right Value Box  Early Termination
+################################################################################
+
+output$vb_et_dt <- renderUI({
+  req(rct_et_vb())
+  
+  if (input$user_selector == "User B (Site)" & nrow(rct_et_vb()) != 0) {
+    et_vb <- rct_et_vb() %>% filter(SITENAME == input$select_sites_global)
+    et_vb <- et_vb  %>% filter(SITENAME == input$select_study_global)
+    dt_vb <- rct_dt_vb() %>% filter(SITENAME == input$select_sites_global)
+    dt_vb <- dt_vb  %>% filter(SITENAME == input$select_study_global)
+    div(
+      class = "value-box-ettd",
+      div(class = "main-title-ettd",nrow(et_vb),  " Early Terminations "),
+      
+      div(class = "secondary-title-ettd", nrow(rct_dt_vb()), " Treatment Discontinuations"),
+      
+      div(class = "subtitle-ettd",textOutput('box_comp_text'))
+    )} else if (input$user_selector != "User B (Site)" & nrow(rct_et_vb()) != 0) {
+      
+      div(
+        class = "value-box-ettd",
+        div(class = "main-title-ettd",nrow(rct_et_vb()),  " Early Terminations "),
+        
+        div(class = "secondary-title-ettd", nrow(rct_dt_vb()), " Treatment Discontinuations"),
+        div(class = "subtitle-ettd",textOutput('box_comp_text')))
+      
+    } else if (nrow(rct_et_vb()) == 0) {
+      
+      div(
+        class = "value-box-ettd",
+        div(class = "main-title-ettd", 0,  " Early Terminations "),
+        
+        div(class = "secondary-title-ettd", 0, " Treatment Discontinuations"),
+        div(class = "subtitle-ettd", 0))} 
+  
+})
+
+
+
+et_data <- reactive({
+  
+  req(
+    input$tabscomp,
+    input$user_selector,
+    input$select_study_global,
+    input$select_sites_global
+  )
+  
+  filtered <- NULL  
+  
+  if (input$tabscomp == "Box 1b" &&
+      input$user_selector != "User B (Site)") {
+    
+    filtered <- ds_main() 
+    
+    if (!("All Sites" %in% input$select_sites_global)) {
+      filtered <- filtered %>%
+        filter(SITENAME.x %in% input$select_sites_global)
+      
+    }
+    
+  } else if (input$tabscomp == "Box 1b" &&
+             input$user_selector == "User B (Site)") {
+    
+    filtered <- ds_main() %>%              
+      filter(
+        SITENAME.x %in% input$select_sites_global,
+        #    PROT.x %in% input$select_study_global
+      )
+    
+  } else if (input$tabscomp == "Box 2b") {
+    
+    filtered <- filtered_dataset_et()         # 
+  }
+  
+  req(is.data.frame(filtered), nrow(filtered) > 0)
+  
+  filtered %>%
+    mutate(
+      `Reason for Early Termination or Treatment Discontinuation` =
+        factor(`Reason for Early Termination or Treatment Discontinuation`)
+    ) %>%
+    select(category,
+           `Reason for Early Termination or Treatment Discontinuation`) %>%
+    group_by(
+      category,
+      `Reason for Early Termination or Treatment Discontinuation`
+    ) %>%
+    summarise(ntd = n(), .groups = "drop")
+  
+  filtered
+})
+
+
+# Render Bar plot with Plotly, early termination
+output$et_Plot <- renderPlotly({
+  req(input$select_sites_global)
+  if(nrow(et_data())== 0){
+    r <- plot_ly(height = 200) %>%
+      add_annotations(
+        text = "No data for your selected criteria.",
+        showarrow = FALSE,
+        font = list(size = 12, color = "black")
+      ) %>%
+      layout(
+        xaxis = list(showline = FALSE, showticklabels = FALSE, showgrid = FALSE),
+        yaxis = list(showline = FALSE, showticklabels = FALSE, showgrid = FALSE)
+      )
+    
+  } else {
+    
+    et_dataa <- et_data() %>%
+      mutate(`Reason for Early Termination or Treatment Discontinuation`= as.character(`Reason for Early Termination or Treatment Discontinuation`),
+             `Reason for Early Termination or Treatment Discontinuation`= ifelse(is.na(`Reason for Early Termination or Treatment Discontinuation`)| `Reason for Early Termination or Treatment Discontinuation` =="", "Unspecified", `Reason for Early Termination or Treatment Discontinuation`)
+      ) %>%
+      mutate(`Reason for Early Termination or Treatment Discontinuation` = str_extract(`Reason for Early Termination or Treatment Discontinuation`, "^[^,]+"))
+    
+    et_dataa <- et_dataa %>%
+      
+      group_by(
+        category,
+        `Reason for Early Termination or Treatment Discontinuation`
+      ) %>%
+      summarise(ntd = n(), .groups = "drop")
+    
+    r <- plot_ly(et_dataa, x = ~`Reason for Early Termination or Treatment Discontinuation`, 
+                 y = ~ntd, color = ~category,height = 220, type = 'bar', source = 'et', 
+                 colors = c( "Treatment Discontinued" = "#882255", "Early Termination" = "#8DA0CB"),
+                 hovertext = ~paste0("Reason: ", et_dataa$`Reason for Early Termination or Treatment Discontinuation`,
+                                     "<br>Number of Participants: ", et_dataa$ntd,
+                                     "<br>Category: ", et_dataa$category ),
+                 hoverinfo = "text") %>%
+      
+      layout( 
+        xaxis = list(title = "Reason for Early Termination/\nTreatment Discontinuation",
+                     tickvals = ~`Reason for Early Termination or Treatment Discontinuation`,
+                     ticktext = str_wrap(et_dataa$`Reason for Early Termination or Treatment Discontinuation`, width = 20)
+                     
+                     
+                     
+                     #ticktext = c(HTML("Lost to<br>follow-up"), HTML('Protocol <br>deviation'), HTML('Voluntary withdrawal<br>by participant'))
+        )
+        
+      )
+    
+    
+    cond <- isTRUE(et_dataa$ntd[1] >= 10)
+    
+    if (cond) {
+      r <- r %>%
+        layout(
+          yaxis = list(title = "Number of Participants"),
+          showlegend = FALSE,
+          
+          barmode = "group"
+        )
+    } else {
+      r <- r %>%
+        layout(
+          yaxis = list(title = "Number of Participants", tickvals = 1:9),
+          showlegend = FALSE,
+          
+          barmode = "group"
+        ) 
+      
+      
+      
+      
+    }
+    
+    
+    r <- r %>% plotly::config(modeBarButtonsToRemove = c("lasso2d", "hoverCompareCartesian"),
+                      toImageButtonOptions = list(format = 'png', 
+                                                  filename = paste0(selected_study(),
+                                                                    '_Early_Termination_Treatment_Discontinued/Category', 
+                                                                    format(Sys.time(), "_%d%b%Y"))),
+                      displaylogo = FALSE,
+                      scrollZoom = FALSE,  # Start with scroll zoom OFF
+                      modeBarButtonsToAdd = list(
+                        list(
+                          name = "Toggle Scroll Zoom",
+                          icon = list(
+                            path = "M12 10a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm0 2a6 6 0 1 0-4.24-10.24A6 6 0 0 0 12 14zm8.5 8.5l-3.6-3.6a8 8 0 1 1 1.4-1.4l3.6 3.6a1 1 0 0 1-1.4 1.4z",  
+                            width = 32,
+                            height = 32
+                          ),
+                          click = JS("
+              function(gd) {
+                gd._context.scrollZoom = !gd._context.scrollZoom;  // Toggle scrollZoom setting
+                Plotly.redraw(gd);  // Redraw the plot to apply the change
+              }
+            ")
+                        )
+                      ))
+    event_register(r, "plotly_click")
+    event_register(r, "plotly_doubleclick")
+    event_register(r, "plotly_relayout")
+    event_register(r, "plotly_legendclick")}
+  
+})
+
+
+
+
+
+
+output$et_graph1 <- renderUI({
+  
+  div(class = "custom-header-footer style = display: flex; justify-content: space-between; align-items: center;",
+      column(12, align = "center", div(class="custom-header-footer",  
+                                       plotlyOutput("et_Plot", height = "350px")),
+      )
+      
+  )
+  
+})
+
+
+# Add click event to filter the data table
+observeEvent(event_data("plotly_click", source = 'et'), {
+  if(input$tabscomp == 'Box 1b'){} else {
+    click_dataet <- event_data("plotly_click", source = 'et')
+    if (!is.null(click_dataet)& click_dataet$curveNumber[[1]]== '0' ){
+      updateSelectInput(session, "reason_et", selected = click_dataet$x[[1]])
+      updateSelectInput(session, "categoryet", selected ="Early Termination")
+      
+      updateSelectInput(session,  "subjectet", selected = "All")
+      print(click_dataet$x[[1]])
+      
+      
+    } else if (!is.null(click_dataet)& click_dataet$curveNumber[[1]]== '1' ){
+      updateSelectInput(session, "reason_et", selected = click_dataet$x[[1]])
+      updateSelectInput(session, "categoryet", selected ="Treatment Discontinued")
+      
+      
+    }}
+})
+
+#
+#& click_dataet$curveNumber[[1]]== '1'
+
+# Add double-click event to reset the plot and data table
+observeEvent(event_data("plotly_doubleclick", source = 'et'), {
+  
+  
+  
+  updateSelectInput(session, "select_sites_global", selected = "All Sites")
+  updateSelectInput(session, "categoryet", selected =  "All")
+  updateSelectInput(session, "reason_et", selected = "All")
+  updateSelectInput(session,  "subjectet", selected = "All")
+  updateSelectInput(session, "enroll_et", selected = "All")
+  updateSelectInput(session, "et_cohort", selected = "All")
+  updateSelectInput(session, "pat_comp_cohort", selected = "All")
+  plotlyProxy("et_Plot", session) %>%
+    plotlyProxyInvoke("relayout", list())
+  plotlyProxy("comp_Plot", session) %>%
+    plotlyProxyInvoke("relayout", list())
+  updateSelectInput(session, "subjectComp", selected = "All")
+  
+  
+  updateDateRangeInput(session, 'enroll_dt_comp', 
+                       start = min(pat_comp()$ENRLDATE), end = max(pat_comp()$ENRLDATE) 
+  )
+  
+  updateDateRangeInput(session, 'end_dt_comp', 
+                       start = min(pat_comp()$DS1DT), end = max(pat_comp()$DS1DT) 
+  )
+  
+  updateSelectInput(session, 'diff_comp', selected = "All")
+  updateSelectInput(session, 'diff_et', selected = "All")
+  updateSelectInput(session, 'end_et', selected = "All")
+  
+  output$pt_et2 <- renderUI({
+    DTOutput("dataTable") 
+  })
+  
+  updateDateRangeInput(session, 'enroll_et',
+                       start = min(ds_et()$ENRLDATE), 
+                       end = max(ds_et()$ENRLDATE))
+  
+  updateDateRangeInput(session, 'end_et',
+                       start = min(ds_et()$DS1DT), 
+                       end = max(ds_et()$DS1DT))
+  
+  
+  
+})
+
+################ Reset Button at the top of the early termination graph
+
+observeEvent(input$reset_et_graph, {
+  
+  updateSelectInput(session, "et_cohort", selected = "All")
+  updateSelectInput(session, "pat_comp_cohort", selected = "All")
+  
+  updateSelectInput(session, 'end_et', selected = "All")
+  updateSelectInput(session, "categoryet", selected =  "All")
+  updateSelectInput(session, "reason_et", selected = "All")
+  updateSelectInput(session,  "subjectet", selected = "All")
+  updateSelectInput(session, "enroll_et", selected = "All")
+  plotlyProxy("et_Plot", session) %>%
+    plotlyProxyInvoke("relayout", list())
+  plotlyProxy("comp_Plot", session) %>%
+    plotlyProxyInvoke("relayout", list())
+  updateSelectInput(session, "subjectComp", selected = "All")
+  
+  updateDateRangeInput(session, 'enroll_dt_comp', 
+                       start = min(pat_comp()$ENRLDATE), end = max(pat_comp()$ENRLDATE) 
+  )
+  
+  updateDateRangeInput(session, 'end_dt_comp', 
+                       start = min(pat_comp()$DS1DT), end = max(pat_comp()$DS1DT) 
+  )
+  
+  updateSelectInput(session, 'diff_comp', selected = "All")
+  updateSelectInput(session, 'diff_et', selected = "All")
+  
+  output$comp1tab <- renderUI({
+    list(
+      
+      column(12, tags$div(id = 'Panel1comp',
+                          
+                          DTOutput('comp1'))))
+    
+  })
+  
+  output$pt_et2 <- renderUI({
+    DTOutput("dataTable") 
+    
+  })
+  
+  updateDateRangeInput(session, 'enroll_et',
+                       start = min(ds_et()$ENRLDATE), 
+                       end = max(ds_et()$ENRLDATE))
+  
+  updateDateRangeInput(session, 'end_et',
+                       start = min(ds_et()$DS1DT), 
+                       end = max(ds_et()$DS1DT))
+  
+  
+})
+
+#### Graph 1 top left reset
+observeEvent(input$reset_et_graph1, {
+  updateSelectInput(session, "et_cohort", selected = "All")
+  updateSelectInput(session, "pat_comp_cohort", selected = "All")
+  
+  updateSelectInput(session, 'end_et', selected = "All")
+  updateSelectInput(session, "categoryet", selected =  "All")
+  updateSelectInput(session, "reason_et", selected = "All")
+  updateSelectInput(session,  "subjectet", selected = "All")
+  updateSelectInput(session, "enroll_et", selected = "All")
+  plotlyProxy("et_Plot", session) %>%
+    plotlyProxyInvoke("relayout", list())
+  plotlyProxy("comp_Plot", session) %>%
+    plotlyProxyInvoke("relayout", list())
+  updateSelectInput(session, "subjectComp", selected = "All")
+  
+  updateDateRangeInput(session, 'enroll_dt_comp', 
+                       start = min(pat_comp()$ENRLDATE), end = max(pat_comp()$ENRLDATE) 
+  )
+  
+  updateDateRangeInput(session, 'end_dt_comp', 
+                       start = min(pat_comp()$DS1DT), end = max(pat_comp()$DS1DT) 
+  )
+  
+  updateSelectInput(session, 'diff_comp', selected = "All")
+  updateSelectInput(session, 'diff_et', selected = "All")
+  
+  output$comp1tab <- renderUI({
+    list(
+      
+      column(12, tags$div(id = 'Panel1comp',
+                          
+                          DTOutput('comp1'))))
+    
+  })
+  
+  output$pt_et2 <- renderUI({
+    DTOutput("dataTable") 
+    
+  })
+  
+  updateDateRangeInput(session, 'enroll_et',
+                       start = min(ds_et()$ENRLDATE), 
+                       end = max(ds_et()$ENRLDATE))
+  
+  updateDateRangeInput(session, 'end_et',
+                       start = min(ds_et()$DS1DT), 
+                       end = max(ds_et()$DS1DT))
+  
+  
+  
+})
+
+######## Reset early termination filter panel
+
+observeEvent(input$reset_et1, {
+  updateSelectInput(session, "et_cohort", selected = "All")
+  updateSelectInput(session, "pat_comp_cohort", selected = "All")
+  
+  updateSelectInput(session, "reason_et", selected = "All")
+  updateSelectInput(session, "categoryet", selected =  "All")
+  
+  updateSelectInput(session, 'end_et', selected = "All")
+  updateRadioButtons(session, "radio", selected = "compl")
+  updateSelectInput(session,  "subjectet", selected = "All")
+  updateSelectInput(session, "enroll_et", selected = "All")
+  plotlyProxy("et_Plot", session) %>%
+    plotlyProxyInvoke("relayout", list())
+  plotlyProxy("comp_Plot", session) %>%
+    plotlyProxyInvoke("relayout", list())
+  showNotification("Plot and data table reset!")
+  updateSelectInput(session, "subjectComp", selected = "All")
+  updateDateRangeInput(session, 'enroll_dt_comp', 
+                       start = min(pat_comp()$ENRLDATE), end = max(pat_comp()$ENRLDATE) 
+  )
+  
+  updateDateRangeInput(session, 'end_dt_comp', 
+                       start = min(pat_comp()$DS1DT), end = max(pat_comp()$DS1DT) 
+  )
+  
+  updateSelectInput(session, 'diff_comp', selected = "All")
+  updateSelectInput(session, 'diff_et', selected = "All")
+  output$pt_et2 <- renderUI({
+    DTOutput("dataTable") 
+  })
+  
+  updateDateRangeInput(session, 'enroll_et',
+                       start = min(ds_et()$ENRLDATE), 
+                       end = max(ds_et()$ENRLDATE))
+  
+  updateDateRangeInput(session, 'end_et',
+                       start = min(ds_et()$DS1DT), 
+                       end = max(ds_et()$DS1DT))
+  
+  
+  
+})
+
+
+
+###############################################################################
+################################# Reset for Radio Buttons graph 1
+###############################################################################
+
+
+
+######### Reset at the bottom of the Patient completion filter panel
+
+observeEvent(input$reset_pat_comp, {
+  
+  
+  updateSelectInput(session, "et_cohort", selected = "All")
+  updateSelectInput(session, "pat_comp_cohort", selected = "All")
+  
+  updateSelectInput(session, 'end_et', selected = "All")
+  updateSelectInput(session, "reason_et", selected = "All")
+  updateSelectInput(session, "categoryet", selected =  "All")
+  updateSelectInput(session,  "subjectet", selected = "All")
+  updateSelectInput(session, "enroll_et", selected = "All")
+  plotlyProxy("et_Plot", session) %>%
+    plotlyProxyInvoke("relayout", list())
+  plotlyProxy("comp_Plot", session) %>%
+    plotlyProxyInvoke("relayout", list())
+  updateSelectInput(session, "subjectComp", selected = "All")
+  updateDateRangeInput(session, 'enroll_dt_comp', 
+                       start = min(pat_comp()$ENRLDATE), end = max(pat_comp()$ENRLDATE) 
+  )
+  
+  updateDateRangeInput(session, 'end_dt_comp', 
+                       start = min(pat_comp()$DS1DT), end = max(pat_comp()$DS1DT) 
+  )
+  
+  updateSelectInput(session, 'diff_comp', selected = "All")
+  updateSelectInput(session, 'diff_et', selected = "All")
+  
+  output$comp1tab <- renderUI({
+    list(
+      
+      column(12, tags$div(id = 'Panel1comp',
+                          DTOutput('comp1'))))
+    
+  })
+  output$pt_et2 <- renderUI({
+    DTOutput("dataTable") 
+    
+  })
+  
+  updateDateRangeInput(session, 'enroll_et',
+                       start = min(ds_et()$ENRLDATE), 
+                       end = max(ds_et()$ENRLDATE))
+  
+  updateDateRangeInput(session, 'end_et',
+                       start = min(ds_et()$DS1DT), 
+                       end = max(ds_et()$DS1DT))
+  
+  
+  
+  
+})
+
+################ Reactive Value set up for Completion Graph
+
+
+
+
+rct_etdt_graph1Val <- reactive({
+  
+  filtered1 <- ds_main_b1()
+  View(filtered1)
+  #filtered1 <- filtered1 %>% filter(PROT.x %in% input$select_study_global)
+  
+  if (!("All Sites" %in% input$select_sites_global)) {
+    filtered1 <- filtered1 %>% filter(SITENAME.x %in% input$select_sites_global)
+  }
+  
+  if (!("All Participants" %in% input$select_participant_global)) {
+    filtered1 <- filtered1 %>% filter(PATID %in% input$select_participant_global)
+  }
+  if (input$select_cohort_global == "Part 1: SAD") {
+    filtered1 <- filtered1 %>% filter(PROTSEG %in% c("A", "4"))
+  }
+  
+  if (input$select_cohort_global == "Part 2: MAD") {
+    filtered1 <- filtered1 %>% filter(PROTSEG %in% "B")
+  }
+  return(filtered1)
+  
+})
+
+############ Reactive Click Patient Completion Graph, 
+
+rct_td_val <- reactive({
+  z <- rct_etdt_graph1Val()
+  et <-  z %>% filter(category == "Treatment Discontinued")
+  com_graph <- et %>%
+    group_by(SITENAME)%>%
+    tally()})
+
+
+
+output$comp_Plot <- renderPlotly({
+  
+  req(input$select_sites_global, input$radio, input$radio2)
+  
+  # ---- Y-axis label -----------------------------------------------------------
+  ylab <- switch(
+    paste(input$radio, input$radio2, sep = "_"),
+    "compl_count"      = HTML("# Participant<br>Completions"),
+    "compl_Rate"       = HTML("Completion<br>Rate (%)"),
+    "early_term_count" = HTML("# Participant<br>Early Terminations"),
+    "early_term_Rate"  = HTML("Termination<br>Rate (%)"),
+    "TD_count"         = HTML("# Participant<br>Discontinuations"),
+    "TD_Rate"          = HTML("Discontinuation<br>Rate (%)"),
+    HTML("")
+  )
+  
+  # ---- Helper: empty plot -----------------------------------------------------
+  empty_plot <- function(msg = "No data for your selected criteria.") {
+    plot_ly() %>%
+      add_annotations(
+        text = msg,
+        showarrow = FALSE,
+        font = list(size = 12, color = "black")
+      ) %>%
+      layout(
+        xaxis = list(showline = FALSE, showticklabels = FALSE, showgrid = FALSE),
+        yaxis = list(showline = FALSE, showticklabels = FALSE, showgrid = FALSE)
+      )
+  }
+  
+  # ============================================================================
+  # COMPLETIONS
+  # ============================================================================
+  if (input$radio == "compl") {
+    
+    dat <- filtered_dataset_comp()
+    if (is.null(dat) || nrow(dat) == 0) {
+      return(empty_plot())
+    }
+    
+    g <- dat %>%
+      group_by(SITENAME) %>%
+      summarise(n = n(), .groups = "drop") %>%
+      left_join(sum_overall1(), by = "SITENAME")
+    
+    if (input$radio2 == "Rate") {
+      g <- g %>%
+        mutate(n = round((n / Overalln) * 100, 2))
+      hover <- HTML("<br>Percent:")
+    } else {
+      hover <- HTML("<br>Number of Participants:")
+    }
+    
+    s <- plot_ly(
+      g, x = ~SITENAME, y = ~n, type = "bar",
+      color = ~SITENAME, colors = "#8DA0CB", height = 220,
+      text = ~paste0("Site: ", SITENAME, hover, n),
+      hoverinfo = "text", source = "comp"
+    ) %>%
+      layout(
+        xaxis = list(title = "Site"),
+        
+        yaxis = list(
+          title = ylab
+        ),
+        
+        showlegend = FALSE
+      )
+    
+    # ============================================================================
+    # EARLY TERMINATION
+    # ============================================================================
+  } else if (input$radio == "early_term") {
+    
+    dat <- filtered_dataset_et() %>% filter(category == "Early Termination")
+    if (nrow(dat) == 0) {
+      return(empty_plot())
+    }
+    
+    g <- dat %>%
+      group_by(SITENAME) %>%
+      tally(name = "n") %>%
+      left_join(sum_overall1(), by = "SITENAME")
+    
+    if (input$radio2 == "Rate") {
+      g <- g %>%
+        mutate(n = round((n / Overalln) * 100, 2))
+      hover <- HTML("<br>Percent:")
+    } else {
+      hover <- HTML("<br>Number of Participants:")
+    }
+    
+    s <- plot_ly(
+      g, x = ~SITENAME, y = ~n, type = "bar",
+      color = ~SITENAME, colors = "#8DA0CB", height = 220,
+      text = ~paste0("Site: ", SITENAME, hover, n),
+      hoverinfo = "text", source = "comp"
+    ) %>%
+      layout(
+        xaxis = list(title = "Site"),
+        
+        yaxis = list(
+          title = ylab,
+          tickvals = seq(0, max(g$n, na.rm = TRUE))
+        ),
+        
+        showlegend = FALSE
+      )
+    
+    # ============================================================================
+    # TREATMENT DISCONTINUED
+    # ============================================================================
+  } else if (
+    input$radio == "TD" &&
+    !is.null(tab_cols_et()) &&
+    nrow(tab_cols_et()) > 0 &&
+    nrow(TD_count()) > 0
+  ) {
+    
+    g <- tab_cols_et() %>%
+      filter(Category == "Treatment Discontinued") %>%
+      group_by(Site) %>%
+      tally(name = "n") %>%
+      mutate(SITENAME = Site) %>%
+      left_join(sum_overall1(), by = c("SITENAME"))
+    
+    if (input$radio2 == "Rate") {
+      g <- g %>%
+        mutate(n = round((n / Overalln) * 100, 2))
+      hover <- HTML("<br>Percent:")
+    } else {
+      hover <- HTML("<br>Number of Participants:")
+    }
+    
+    s <- plot_ly(
+      g, x = ~SITENAME, y = ~n, type = "bar",
+      color = ~SITENAME, colors = "#8DA0CB", height = 220,
+      text = ~paste0("Site: ", SITENAME, hover, n),
+      hoverinfo = "text", source = "comp"
+    ) %>%
+      layout(
+        xaxis = list(title = "Site"),
+        
+        yaxis = list(
+          title = ylab,
+          tickvals = seq(0, max(g$n, na.rm = TRUE))
+        ),
+        
+        showlegend = FALSE
+      )
+    
+  } else {
+    return(empty_plot())
+  }
+  
+  # ---- Common config + events -------------------------------------------------
+  s <- s %>% plotly::config(
+    modeBarButtonsToRemove = c("lasso2d", "hoverCompareCartesian"),
+    displaylogo = FALSE,
+    scrollZoom = FALSE,
+    toImageButtonOptions = list(
+      format = "png",
+      filename = paste0(
+        selected_study(),
+        "_Participant_Status",
+        format(Sys.time(), "_%d%b%Y")
+      )
+    )
+  )
+  
+  event_register(s, "plotly_click")
+  event_register(s, "plotly_doubleclick")
+  event_register(s, "plotly_relayout")
+  
+  s
+})
+
+
+
+
+
+####### Observe Event to activate the plotly click and select the data
+
+observeEvent(event_data("plotly_click", source = 'comp'), {
+  
+  click_data_comp <- event_data("plotly_click", source = 'comp')
+  if (!is.null(click_data_comp)){
+    updateSelectInput(session, "select_sites_global", selected = click_data_comp$x[[1]])
+    showNotification(paste("Filtered to Site:", click_data_comp$x[[1]]))}
+  print(click_data_comp$x[[1]])
+})
+
+# Add double-click event to reset the plot and data table
+
+observeEvent(event_data("plotly_doubleclick", source = 'comp'), {
+  
+  
+  
+  updateSelectInput(session, 'end_et', selected = "All")
+  updateSelectInput(session, "reason_et", selected = "All")
+  updateSelectInput(session,  "subjectet", selected = "All")
+  updateSelectInput(session, "enroll_et", selected = "All")
+  plotlyProxy("et_Plot", session) %>%
+    plotlyProxyInvoke("relayout", list())
+  plotlyProxy("comp_Plot", session) %>%
+    plotlyProxyInvoke("relayout", list())
+  updateSelectInput(session, "categoryet", selected =  "All")
+  updateSelectInput(session, "subjectComp", selected = "All")
+  updateDateRangeInput(session, 'enroll_dt_comp', 
+                       start = min(pat_comp()$ENRLDATE), end = max(pat_comp()$ENRLDATE) 
+  )
+  
+  updateDateRangeInput(session, 'end_dt_comp', 
+                       start = min(pat_comp()$DS1DT), end = max(pat_comp()$DS1DT) 
+  )
+  
+  updateSelectInput(session, 'diff_comp', selected = "All")
+  updateSelectInput(session, 'diff_et', selected = "All")
+  
+  output$comp1tab <- renderUI({
+    list(
+      
+      column(12, tags$div(id = 'Panel1comp',
+                          
+                          DTOutput('comp1'))))
+    
+  })
+  
+  updateDateRangeInput(session, 'enroll_et',
+                       start = min(ds_et()$ENRLDATE), 
+                       end = max(ds_et()$ENRLDATE))
+  
+  updateDateRangeInput(session, 'end_et',
+                       start = min(ds_et()$DS1DT), 
+                       end = max(ds_et()$DS1DT))
+  
+  
+  
+})
+
+############ Reset to Global settings when tab or box is changed operating off the Javascript in the UI
+
+observeEvent(input$box_clicked2, {
+  
+  
+  
+  updateSelectInput(session, 'end_et', selected = "All")
+  updateSelectInput(session, "reason_et", selected = "All")
+  updateSelectInput(session, "categoryet", selected =  "All")
+  updateSelectInput(session,  "subjectet", selected = "All")
+  updateSelectInput(session, "enroll_et", selected = "All")
+  
+  updateSelectInput(session, "subjectComp", selected = "All")
+  
+  
+  updateSelectInput(session, 'diff_comp', selected = "All")
+  updateSelectInput(session, 'diff_et', selected = "All")
+  
+  plotlyProxy("et_Plot", session) %>%
+    plotlyProxyInvoke("relayout", list())
+  plotlyProxy("comp_Plot", session) %>%
+    plotlyProxyInvoke("relayout", list())
+  updateDateRangeInput(session, 'enroll_dt_comp', 
+                       start = min(pat_comp()$ENRLDATE), end = max(pat_comp()$ENRLDATE) 
+  )
+  
+  updateDateRangeInput(session, 'end_dt_comp', 
+                       start = min(pat_comp()$DS1DT), end = max(pat_comp()$DS1DT) 
+  )
+  
+  output$comp1tab <- renderUI({
+    list(
+      
+      column(12, tags$div(id = 'Panel1comp',
+                          
+                          DTOutput('comp1'))))
+    
+  })
+  
+  updateDateRangeInput(session, 'enroll_et',
+                       start = min(ds_et()$ENRLDATE), 
+                       end = max(ds_et()$ENRLDATE))
+  
+  updateDateRangeInput(session, 'end_et',
+                       start = min(ds_et()$DS1DT), 
+                       end = max(ds_et()$DS1DT))
+  
+  
+  
+  
+})
+
+
+
+
+
+############### Box 1 "Completion Title"
+
+output$rct_comp_Title <- renderUI({
+  if (input$radio == "compl") {
+    tags$div(HTML("<b style = 'font-size:82%;'>Study Completion&nbsp;&nbsp</b>"),style = "display: inline-flex; align-items: center; gap: 6px;",
+             actionButton(inputId="reset_et_graph1", label="Reset Filters"), 
+             HTML("<b style = 'font-size:82%;'>&nbsp;Select Plot Options: &nbsp;&nbsp</b>"),
+             dropdownButton(
+               inputId = "plotSettingsPS",
+               label = "",
+               circle = FALSE, status = "default", icon = icon("cog"), width = "200px", size = "sm",
+               tooltip = tooltipOptions(title = "Click to see plot options"),
+               radioButtons("radio2", label = NULL, choices = list("Count" = "count",
+                                                                   "Rate" = "Rate"), inline = T)
+               
+             )
+    )
+  } else if (input$radio == "early_term") {
+    tags$div(HTML("<b style = 'font-size:82%;'>Early Termination&nbsp;&nbsp</b>"), style = "display: inline-flex; align-items: center; gap: 6px;",
+             actionButton(inputId="reset_et_graph1", label="Reset Filters"),
+             HTML("<b style = 'font-size:82%;'>&nbsp;Select Plot Options: &nbsp;&nbsp</b>"),
+             dropdownButton(
+               inputId = "plotSettingsPS",
+               label = "",
+               circle = FALSE, status = "default", icon = icon("cog"), width = "200px", size = "sm",
+               tooltip = tooltipOptions(title = "Click to see plot options"),
+               radioButtons("radio2", label = NULL, choices = list("Count" = "count",
+                                                                   "Rate" = "Rate"), inline = T))
+             
+             
+    )
+    
+  } else if (input$radio == "TD") {
+    tags$div(HTML("<b style = 'font-size:82%;'>Treatment Discontinuation&nbsp;&nbsp</b>"), 
+             style = "display: inline-flex; align-items: center; gap: 6px;",
+             actionButton(inputId="reset_et_graph1", label="Reset Filters"),
+             HTML("<b style = 'font-size:82%;'>&nbsp;Select Plot Options: &nbsp;&nbsp</b>"),
+             dropdownButton(
+               inputId = "plotSettingsPS",
+               label = "",
+               circle = FALSE, status = "default", icon = icon("cog"), width = "200px", size = "sm",
+               tooltip = tooltipOptions(title = "Click to see plot options"),
+               radioButtons("radio2", label = NULL, choices = list("Count" = "count",
+                                                                   "Rate" = "Rate"), inline = T)))}
+})

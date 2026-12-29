@@ -1,0 +1,8 @@
+Change Tab names to "Upload" >> "Select Protocol" and "Main Page" >> "View Specimens". Gray out and make 2nd tab inaccessible until a protocol is selected. 
+Change this sentence: "Selecting a Protocol: Choose a an existing formatted protocol (e.g., 23-0024) from the Protocol ID dropdown and click Activate Protocol."
+Suggest to remove references to onboarding new protocol if we would not do this from front end. Provide email alias who to contact to add a new protocol to the report. 
+For this sentence: "Supported Files & Validation: Only .sas7bdat files may be uploaded, and all uploaded files must contain PROT values matching the activated protocol." — does this mean it's required to upload the protocol specific GTM, consent, and enrollment tables. If so please state this explicitly. Is error handling in place to reject if platform versions are provided and to provide instruction to users to upload the protocol specific version? Please also make instruction more clear that platform wide files are expected for 2nd set of uploaded files. I suggest to group these under two separate headers in the UI (protocol-specific files and platform files) 
+I think you can remove the "browse available data" button - I don't see why this would be used separately from someone clicking on the protocol ID drop down. 
+I looked in S3 and see you have platform wide files organized with the protocol files, but we had talked about creating a platform wide folder to store these so they didn't need to be duplicated for multiple protocols on the same platform. Please re-organize accordingly.
+Rename "CS" to "Consent eCRF, e.g. CS1) 
+On the main page, it should show the protocol that is being reported on

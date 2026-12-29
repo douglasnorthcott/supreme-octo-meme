@@ -1,0 +1,61 @@
+library(jsonlite)
+
+DRY_RUN <- TRUE
+s3_bucket <- "emmes.crid.rshiny"
+prefixes <- c("GTM_Inventory_datasets/Staging-Prod", "GTM_Inventory_datasets/Prod")
+platform_folder <- "Platform_Wide"
+platform_files <- c("datadict.rds", "codelist.rds", "sitename.rds", "snsp.rds")
+
+run_aws <- function(args) {
+  res <- system2("aws", vapply(args, shQuote, character(1)), stdout = TRUE, stderr = TRUE)
+  status <- attr(res, "status")
+  if (!is.null(status) && status != 0L) stop("AWS CLI error:\n", paste(res, collapse = "\n"))
+  res
+}
+
+for (prefix in prefixes) {
+  cat("\n=== Inspecting prefix:", prefix, "===\n")
+  raw_json <- paste(
+    run_aws(c("s3api", "list-objects-v2", "--bucket", s3_bucket, "--prefix", paste0(prefix, "/"), "--output", "json")),
+    collapse = "\n"
+  )
+  parsed <- jsonlite::fromJSON(raw_json)
+  contents <- parsed$Contents
+  if (is.null(contents) || nrow(contents) == 0L) {
+    cat("No objects found under", prefix, "\n")
+    next
+  }
+  
+  for (fname in platform_files) {
+    # Match per-protocol copies, excluding any existing Platform_Wide copy
+    pattern <- paste0("^", prefix, "/([^/]+)/", gsub("\\.", "\\\\.", fname), "$")
+    matches <- contents[grepl(pattern, contents$Key), , drop = FALSE]
+    matches <- matches[!grepl(paste0("^", prefix, "/", platform_folder, "/"), matches$Key), , drop = FALSE]
+    
+    if (nrow(matches) == 0L) {
+      cat("No protocol-level copies found for", fname, "\n")
+      next
+    }
+    
+    # Pick the most recently modified copy across protocol folders
+    matches <- matches[order(matches$LastModified, decreasing = TRUE), , drop = FALSE]
+    newest_src <- matches$Key[1]
+    target_key <- paste(prefix, platform_folder, fname, sep = "/")
+    
+    cat(sprintf("Promote latest %s:\n  FROM: s3://%s/%s (%s)\n  TO:   s3://%s/%s\n",
+                fname, s3_bucket, newest_src, matches$LastModified[1], s3_bucket, target_key))
+    
+    if (!DRY_RUN) {
+      run_aws(c("s3", "cp", paste0("s3://", s3_bucket, "/", newest_src), paste0("s3://", s3_bucket, "/", target_key)))
+      # Verify target exists in Platform_Wide before deleting per-protocol duplicates
+      run_aws(c("s3api", "head-object", "--bucket", s3_bucket, "--key", target_key))
+    }
+    
+    for (dup_key in matches$Key) {
+      cat(sprintf("  REMOVE duplicate: s3://%s/%s\n", s3_bucket, dup_key))
+      if (!DRY_RUN) {
+        run_aws(c("s3", "rm", paste0("s3://", s3_bucket, "/", dup_key)))
+      }
+    }
+  }
+}

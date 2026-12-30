@@ -173,11 +173,24 @@ mp_long_joined <- subjectassessmentcollections %>%
     !grepl("Month\\s*12|\\bM12\\b", dplyr::coalesce(as.character(visit_name), ""), ignore.case = TRUE)
   ) %>%
   dplyr::mutate(
-    standard_result_num = suppressWarnings(as.numeric(standard_result_num))
+    # Preserve full decimal precision from original_result/measure before integer-rounded standard_result_num
+    raw_num_result = dplyr::coalesce(
+      suppressWarnings(as.numeric(as.character(original_result))),
+      suppressWarnings(as.numeric(as.character(measure))),
+      suppressWarnings(as.numeric(as.character(standard_result_char))),
+      suppressWarnings(as.numeric(standard_result_num))
+    ),
+    oemethod = toupper(trimws(as.character(subcategory_1))),
+    # Multiply Mean Sensitivity by -1 ONLY if OEMETHOD = "MAIA-S" or "MAIA"
+    # Do NOT multiply by -1 if OEMETHOD = "MAIA3"
+    standard_result_num = dplyr::case_when(
+      assessment_name == "MP - Mean sensitivity of preselected loci" &
+        oemethod %in% c("MAIA-S", "MAIA") ~ -1 * raw_num_result,
+      TRUE ~ raw_num_result
+    )
   ) %>%
   dplyr::select(
     subjectcode,
-    
     visitid,
     completeddate,
     sitecode,
@@ -185,7 +198,8 @@ mp_long_joined <- subjectassessmentcollections %>%
     raw_cohort = cohort,
     date_entry,
     date_modified,
-    dplyr::any_of(c("StudyEye", "studyeye", "study_eye")),
+    oemethod,
+    dplyr::any_of(c("StudyEye", "studyeye", "study_eye", "treatment_group", "treatmentarmcode", "treatmentarm")),
     assessment_name,
     category,
     standard_result_num
@@ -211,9 +225,11 @@ mp_long_joined$StudyEye_raw <- resolve_mp_col(
   mp_long_joined,
   c("StudyEye", "StudyEye.y", "StudyEye.x", "studyeye", "studyeye.y", "studyeye.x", "study_eye")
 )
-mp_long_joined$arm_raw <- resolve_mp_col(
+mp_long_joined$treatment_group_raw <- resolve_mp_col(
   mp_long_joined,
-  c("treatmentarmcode", "treatmentarmcode.x", "treatmentarmcode.y", "treatmentarm")
+  c("treatment_group", "treatment_group.x", "treatment_group.y",
+    "treatmentarm", "treatmentarm.x", "treatmentarm.y",
+    "treatmentarmcode", "treatmentarmcode.x", "treatmentarmcode.y")
 )
 mp_long_joined$StudyDay_raw <- resolve_mp_col(
   mp_long_joined,
@@ -232,6 +248,7 @@ microperimetry2 <- mp_long_joined %>%
     subjectcode     = as.character(subjectcode),
     assessment_name = as.character(assessment_name),
     category        = as.character(category),
+    treatment_group = dplyr::coalesce(treatment_group_raw, "N/A"),
     Measure = dplyr::case_when(
       assessment_name == "MP - Mean sensitivity of preselected loci" ~ "MS",
       assessment_name == "MP - Average Threshold"                    ~ "ATI",
@@ -242,10 +259,10 @@ microperimetry2 <- mp_long_joined %>%
       grepl("^OS|LEFT",  category, ignore.case = TRUE) ~ "OS",
       TRUE                                             ~ NA_character_
     ),
-    sitecode = dplyr::recode(as.character(sitecode), !!!site_lookup),
-    StudyEye = normalize_study_eye(StudyEye_raw),
-    StudyDay = suppressWarnings(as.numeric(StudyDay_raw)),
-    visitid  = factor(as.character(visitid), levels = mp_visit_levels, ordered = TRUE),
+    sitecode         = dplyr::recode(as.character(sitecode), !!!site_lookup),
+    StudyEye         = normalize_study_eye(StudyEye_raw),
+    StudyDay_precalc = suppressWarnings(as.numeric(StudyDay_raw)),
+    visitid          = factor(as.character(visitid), levels = mp_visit_levels, ordered = TRUE),
     
     # Official Cohort Labels per Trial Schematic
     cohort = dplyr::case_when(
@@ -279,17 +296,21 @@ microperimetry2 <- mp_long_joined %>%
     Last_Refresh_Date = mp_refresh_date
   ) %>%
   dplyr::filter(!is.na(Eye), !is.na(assessment_name)) %>%
-  dplyr::arrange(subjectcode, visitid, StudyDay) %>%
-  # Fallback StudyDay from calendar Assessment Date - Day 0 (Visit 001A) per participant
+  # StudyDay defined based on difference between calendar date of assessment and study day 0
   dplyr::group_by(subjectcode) %>%
   dplyr::mutate(
-    bl_assess_date = dplyr::first(stats::na.omit(safe_mp_date(completeddate[as.character(visitid) == "001A"]))),
+    day0_date = dplyr::coalesce(
+      dplyr::first(stats::na.omit(safe_mp_date(completeddate[!is.na(StudyDay_precalc) & StudyDay_precalc == 0]))),
+      dplyr::first(stats::na.omit(safe_mp_date(completeddate[as.character(visitid) == "001A"])))
+    ),
     StudyDay = dplyr::coalesce(
-      StudyDay,
-      as.numeric(safe_mp_date(completeddate) - bl_assess_date)
+      as.numeric(safe_mp_date(completeddate) - day0_date),
+      StudyDay_precalc
     )
   ) %>%
+  dplyr::arrange(subjectcode, visitid, StudyDay) %>%
   # Compute Baseline & Change directly in long format per (Participant x assessment_name x Eye)
+  # Note: standard_result_num already has OEMETHOD ("MAIA-S"/"MAIA") sign multiplication applied
   dplyr::group_by(subjectcode, assessment_name, Eye) %>%
   dplyr::mutate(
     is_bl_row = (as.character(visitid) == "001A") |
@@ -320,13 +341,12 @@ microperimetry2 <- mp_long_joined %>%
     # Multi-Participant Trendline Grouping (>1 participant displayed)
     Multi_Subj_Group = ifelse(Is_Eye_Treated, "Treated Eyes", "Untreated Eyes"),
     
-    # Single-Participant Trendline Grouping (1 participant displayed — matches all 6 schematic boxes)
+    # Single-Participant Trendline Grouping (1 participant displayed:
+    # [Treated/Untreated] replaced with whether eye had surgery, [OD/OS] replaced with eye summarized)
     Single_Subj_Group = dplyr::case_when(
-      # Bilateral: Two Eligible Study Eyes (both treated, staggered 1 treated, or control neither treated)
       cohort == "Bilateral Administration Group (Two Eligible Study Eyes)" ~
         paste0("Bilateral (Two Eligible Eyes): ", ifelse(Is_Eye_Treated, "Treated ", "Untreated "), Eye),
       
-      # Bilateral: One Eligible Study Eye (Red-circled ATSN-201 where BOTH eyes can be treated, or Control)
       cohort == "Bilateral Administration Group (One Eligible Study Eye)" & Is_Eligible_Eye & Is_Eye_Treated ~
         paste0("Bilateral (One Eligible Eye): Treated (Eligible Study Eye) ", Eye),
       
@@ -339,7 +359,6 @@ microperimetry2 <- mp_long_joined %>%
       cohort == "Bilateral Administration Group (One Eligible Study Eye)" & !Is_Eligible_Eye & !Is_Eye_Treated ~
         paste0("Bilateral (One Eligible Eye): Untreated (Non-Study Eye) ", Eye),
       
-      # Unilateral: One eye treated (ATSN-201) or neither eye treated (Control)
       cohort == "Unilateral Administration Group" ~
         paste0("Unilateral: ", ifelse(Is_Eye_Treated, "Treated ", "Untreated "), Eye),
       
@@ -350,32 +369,37 @@ microperimetry2 <- mp_long_joined %>%
 # ------------------------------------------------------------------------------
 # Step B: Derive WIDE dataset (`microperimetry`) from `microperimetry2`
 #         Strictly 1 row per (Participant x Visit) for DT Listing & CSV export
+#         Mean Sensitivity columns placed BEFORE ATI columns
 # ------------------------------------------------------------------------------
 microperimetry <- microperimetry2 %>%
   dplyr::group_by(subjectcode, visitid) %>%
   dplyr::summarise(
     sitecode          = first_non_na_chr(sitecode),
-    treatment_group = first_non_na_chr(treatment_group),
+    treatment_group   = first_non_na_chr(treatment_group),
     StudyEye          = first_non_na_chr(StudyEye),
     Treated_Eyes      = first_non_na_chr(Treated_Eyes),
     raw_cohort        = first_non_na_chr(raw_cohort),
     cohort            = first_non_na_chr(cohort),
     completeddate     = first_non_na_chr(completeddate),
     StudyDay          = first_non_na_num(StudyDay),
+    oemethod_OD       = first_non_na_chr(oemethod[Eye == "OD"]),
+    oemethod_OS       = first_non_na_chr(oemethod[Eye == "OS"]),
     
-    BaselineATI_OD = first_non_na_num(Baseline[assessment_name == "MP - Average Threshold" & Eye == "OD"]),
-    BaselineATI_OS = first_non_na_num(Baseline[assessment_name == "MP - Average Threshold" & Eye == "OS"]),
-    `MP - Average Threshold_OD/right` = first_non_na_num(standard_result_num[assessment_name == "MP - Average Threshold" & Eye == "OD"]),
-    `MP - Average Threshold_OS/left`  = first_non_na_num(standard_result_num[assessment_name == "MP - Average Threshold" & Eye == "OS"]),
-    ChangeATI_OD   = first_non_na_num(Change[assessment_name == "MP - Average Threshold" & Eye == "OD"]),
-    ChangeATI_OS   = first_non_na_num(Change[assessment_name == "MP - Average Threshold" & Eye == "OS"]),
-    
+    # Mean Sensitivity columns placed BEFORE ATI columns
     BaselineMeanSensitivity_OD = first_non_na_num(Baseline[assessment_name == "MP - Mean sensitivity of preselected loci" & Eye == "OD"]),
     BaselineMeanSensitivity_OS = first_non_na_num(Baseline[assessment_name == "MP - Mean sensitivity of preselected loci" & Eye == "OS"]),
     `MP - Mean sensitivity of preselected loci_OD/right` = first_non_na_num(standard_result_num[assessment_name == "MP - Mean sensitivity of preselected loci" & Eye == "OD"]),
     `MP - Mean sensitivity of preselected loci_OS/left`  = first_non_na_num(standard_result_num[assessment_name == "MP - Mean sensitivity of preselected loci" & Eye == "OS"]),
     ChangeMeanSensitivity_OD   = first_non_na_num(Change[assessment_name == "MP - Mean sensitivity of preselected loci" & Eye == "OD"]),
     ChangeMeanSensitivity_OS   = first_non_na_num(Change[assessment_name == "MP - Mean sensitivity of preselected loci" & Eye == "OS"]),
+    
+    # ATI columns placed AFTER Mean Sensitivity columns
+    BaselineATI_OD = first_non_na_num(Baseline[assessment_name == "MP - Average Threshold" & Eye == "OD"]),
+    BaselineATI_OS = first_non_na_num(Baseline[assessment_name == "MP - Average Threshold" & Eye == "OS"]),
+    `MP - Average Threshold_OD/right` = first_non_na_num(standard_result_num[assessment_name == "MP - Average Threshold" & Eye == "OD"]),
+    `MP - Average Threshold_OS/left`  = first_non_na_num(standard_result_num[assessment_name == "MP - Average Threshold" & Eye == "OS"]),
+    ChangeATI_OD   = first_non_na_num(Change[assessment_name == "MP - Average Threshold" & Eye == "OD"]),
+    ChangeATI_OS   = first_non_na_num(Change[assessment_name == "MP - Average Threshold" & Eye == "OS"]),
     
     improved7_OD      = any(improved7_OD, na.rm = TRUE),
     improved7_OS      = any(improved7_OS, na.rm = TRUE),
@@ -387,4 +411,5 @@ microperimetry <- microperimetry2 %>%
     .groups           = "drop"
   ) %>%
   dplyr::arrange(subjectcode, visitid, StudyDay)
+
                  

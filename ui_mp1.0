@@ -67,10 +67,10 @@ mod_longitudinal_ui4 <- function(id, title_text) {
           selected = "All"
         ),
         
-        selectInput(
+          selectInput(
           ns("studydaymp"),
           "Study Day:",
-          choices = c("All", sort(unique(as.character(microperimetry$StudyDay)))),
+          choices = c("All", as.character(sort(unique(stats::na.omit(microperimetry$StudyDay))))),
           selected = "All"
         ),
         selectInput(

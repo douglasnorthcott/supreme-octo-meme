@@ -1,0 +1,164 @@
+mod_longitudinal_ui4 <- function(id, title_text) {
+  
+  ns <- NS(id)
+  tags$head(
+    tags$style(HTML("
+    .card,
+    .box,
+    .card-body {
+      overflow: visible !important;
+    }
+  "))
+  )
+  
+  
+  nav_panel(
+    
+    title = title_text,
+    
+    
+    
+    card(
+      tags$head(
+        tags$style(HTML("
+    .card,
+    .box,
+    .card-body {
+      overflow: visible !important;
+    }
+  "))
+      ),
+      
+      
+      
+      card_header("Filter Controls"),
+      
+      
+      
+      layout_columns(
+        
+        selectInput(
+          ns("sitemp"),
+          "Site:",
+          choices = c("All", unique(microperimetry$sitecode)),
+          selected = "All"
+        ),
+        
+        selectInput(
+          ns("subjectmp"),
+          "Participant ID:",
+          choices = c("All", unique(microperimetry$subjectcode)),
+          selected = "All"
+        ),
+        
+        
+        
+        selectInput(
+          ns("cohortmp"),
+          "Cohort:",
+          choices = c("All", unique(microperimetry$cohort)),
+          selected = "All"
+        ),
+        
+        selectInput(
+          ns("visitmp"),
+          "Visit:",
+          choices = c("All", sort(unique(as.character(microperimetry$visitid)))),
+          selected = "All"
+        ),
+        
+        selectInput(
+          ns("studydaymp"),
+          "Study Day:",
+          choices = c("All", sort(unique(as.character(microperimetry$StudyDay)))),
+          selected = "All"
+        ),
+        selectInput(
+          ns("mp_measure"),
+          label = "MP Measure:",
+          choices = c(
+            "Average Threshold"                       = "MP - Average Threshold",
+            "Mean Sensitivity Across Qualifying Loci" = "MP - Mean sensitivity of preselected loci"
+          ),
+          selected = "MP - Average Threshold",
+          width = "340px"
+        ),
+        
+        div(
+          checkboxInput(
+            ns("improved7"),
+            "\u2265 7dB Improvement",
+            value = FALSE
+          ),
+          tags$i(
+            class = "fas fa-info-circle",
+            title = "Filters to participants who experienced \u22657 dB improvement in microperimetry at any timepoint compared with baseline.",
+            `data-bs-toggle` = "tooltip",
+            style = "margin-left: 5px; color: #5B2E90;"
+          )
+        ),
+        
+        actionButton(
+          ns("reset_filtermp"),
+          "Reset Filters",
+          class = "btn btn-secondary"
+        ),
+        
+        textOutput(ns("refresh_time4")),
+      ),
+      
+      
+      br(),
+      
+      
+      
+      card(
+        
+        
+        
+        full_screen = TRUE,
+        
+        
+        
+        card_header(
+          
+          h3(title_text)
+          
+        ),
+        
+        plotlyOutput(
+          
+          ns("microperimetryPlot"),
+          
+          height = "450px"
+          
+        ),
+        
+        
+        
+        br(),
+        
+        downloadButton(
+          
+          ns("download_microperimetry"),
+          
+          label = tagList(icon("download"), "CSV"),
+          
+          class = "btn-primary btn-sm",
+          
+          style = "width: 125px;"
+          
+        )
+        ,
+        
+        DTOutput(
+          
+          ns("microperimetryTable")
+          
+        )
+        
+      )
+      
+    ))
+  
+}

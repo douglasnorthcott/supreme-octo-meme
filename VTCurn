@@ -1,0 +1,323 @@
+# Load and clean zv4 data
+zv3urn <- zv3 
+# dbGetQuery(sqlconnection, "
+#   SELECT * FROM zv4
+# ") %>%
+#   rename_with(toupper) %>%
+#   mutate(across(where(is.character), ~trimws(.)))
+
+zv3urn <- zv3urn %>% filter(VISNO %in% c("01A", "06A", "06I", "07A"))
+
+zv3Furn <- zv3urn %>%
+  select(PROTSEG, PATID, VISNO, ZV4VISDT, ZV4ADMTM) %>%
+  filter(ZV4ADMTM != "") %>%
+  mutate(dtvar = as.POSIXct(paste(ZV4VISDT, ZV4ADMTM)))
+
+zv3Gurn <- zv3Furn %>%
+  select(PROTSEG, PATID, VISNO, dtvar) %>%
+  pivot_wider(names_from = VISNO, values_from = dtvar)
+
+colnames(zv3Gurn) <- paste0("Dose ", colnames(zv3Gurn))
+
+# Load and clean gtmdisc data
+gtmvtc <- gtm.orig%>%
+  select(PATID, ST, SN)
+
+vd4_data
+
+
+visno_keep <- c(
+  "01A","01B","01C","01D","01E","01F","01G","01H","01I","01J","01K","01L",
+  "02A","02B","02C",
+  "03A","03B",
+  "04","04A","04B",
+  "05","05A","05B",
+  "06A","06B","06C","06D","06E","06F","06G","06H","06I","06J","06K","06L",
+  "07A","07B","07C","07D",
+  "08",
+  "09",
+  "10",
+  "13"
+)
+
+vd4_data <- vd4_data %>%
+  filter(VISNO %in% visno_keep)
+# Create timevar using coalesce to prefer VD5SBLTM unless it's empty
+vd4_data <- vd4_data %>%
+  mutate(timevar = VD5PKBTM) %>%
+  filter(timevar != "") %>%
+  mutate(
+    dtvar = as.POSIXct(paste(VD5VISDT, timevar))
+  )
+
+
+# Select and reshape data
+vd4_data_prep <- vd4_data %>%
+  select(PROTSEG, PATID, VISNO, dtvar) %>%
+  pivot_wider(names_from = VISNO, values_from = dtvar)
+
+
+# Rename columns
+colnames(vd4_data_prep) <- paste0("Visit ", colnames(vd4_data_prep))
+
+
+
+# Filter both datasets to keep only matching PATIDs
+common_patids <- intersect(zv3Gurn$`Dose PATID`, vd4_data_prep$`Visit PATID`)
+zv3Gurn <- zv3Gurn %>% filter(`Dose PATID` %in% common_patids)
+vd4_data_prep <- vd4_data_prep %>% filter(`Visit PATID` %in% common_patids)
+
+# Combine datasets
+VTXU <- left_join(zv3Gurn, vd4_data_prep, by = c("Dose PATID" = "Visit PATID", "Dose PROTSEG" = "Visit PROTSEG" ))
+
+# Prepare and join enrollment data
+enrollvtc <- enroll.orig %>% select(PROTSEG, PATID, TRTSHOWN)
+VTX1U <- VTXU %>%
+  left_join(enrollvtc, by = c("Dose PROTSEG" = "PROTSEG","Dose PATID" = "PATID")) %>%
+  left_join(gtmvtc, by = c("Dose PATID" = "PATID"))
+
+
+
+
+################################################################################
+############# Manual QC of the current report for accuracy #####################
+
+
+
+
+# URN Time Schedule
+
+VT3 <- VTX1U %>%
+  filter(#ST == "URN", 
+    `Dose PROTSEG` == "B")
+class(VT3$`Dose 01A`)
+str(VT3$`Dose 01A`)
+head(VT3$`Dose 01A`, 10)
+
+
+if ("Visit 01A" %in% names(VT3) & "Dose 01A" %in% names(VT3)) {
+  VT3$`Dose 01A` <- as.POSIXct(VT3$`Dose 01A`)
+  VT3$Within30Minutes1A <- abs(difftime(VT3$`Dose 01A`, VT3$`Visit 01A`, units = "mins")) <= 20
+  
+  VT3$`Visit 01A` <- ifelse(
+    !VT3$Within30Minutes1A,
+    paste0(format(VT3$`Visit 01A`, "%d%b%Y %H:%M"), " [O]"),
+    format(VT3$`Visit 01A`, "%d%b%Y %H:%M")
+  )
+}
+
+if ("Visit 06H" %in% names(VT3) & "Dose 06A" %in% names(VT3)) {
+  VT3$`Visit 06H` <- as.POSIXct(VT3$`Visit 06H`, format = "%m/%d/%Y %H:%M")
+  VT3$Within480Minutesp2A <- abs(difftime(VT3$`Dose 06A`, VT3$`Visit 06H`, units = "mins")) <= (240 - 20)
+  
+  # Add [O] to Timestamp2 if not within 30 minutes
+  VT3$`Visit 06H` <- ifelse(
+    !VT3$Within480Minutesp2A,
+    (paste(format(VT3$`Visit 06H`, format = "%d%b%Y %H:%M"), "[O]")),
+    (format(VT3$`Visit 06H`, format = "%d%b%Y %H:%M"))
+  )}
+
+if ("Visit 06J" %in% names(VT3) & "Dose 06I" %in% names(VT3)) {
+  VT3$`Visit 06J` <- as.POSIXct(VT3$`Visit 06J`, format = "%m/%d/%Y %H:%M")
+  VT3$Within480Minutesp2A <- abs(difftime(VT3$`Dose 06I`, VT3$`Visit 06J`, units = "mins")) <= (240 - 20)
+  
+  # Add [O] to Timestamp2 if not within 30 minutes
+  VT3$`Visit 06J` <- ifelse(
+    !VT3$Within480Minutesp2A,
+    (paste(format(VT3$`Visit 06J`, format = "%d%b%Y %H:%M"), "[O]")),
+    (format(VT3$`Visit 06J`, format = "%d%b%Y %H:%M"))
+  )}
+
+if ("Visit 06L" %in% names(VT3) & "Dose 06A" %in% names(VT3)) {
+  VT3$`Visit 06L` <- as.POSIXct(VT3$`Visit 06L`, format = "%m/%d/%Y %H:%M")
+  VT3$Within480Minutesp2A <- abs(difftime(VT3$`Dose 06A`, VT3$`Visit 06L`, units = "mins")) <= (720 - 20)
+  
+  # Add [O] to Timestamp2 if not within 30 minutes
+  VT3$`Visit 06L` <- ifelse(
+    !VT3$Within480Minutesp2A,
+    (paste(format(VT3$`Visit 06L`, format = "%d%b%Y %H:%M"), "[O]")),
+    (format(VT3$`Visit 06L`, format = "%d%b%Y %H:%M"))
+  )}
+
+if ("Visit 07A" %in% names(VT3) & "Dose 06A" %in% names(VT3)) {
+  VT3$`Visit 07A` <- as.POSIXct(VT3$`Visit 07A`, format = "%m/%d/%Y %H:%M")
+  VT3$Within480Minutesp2A <- abs(difftime(VT3$`Dose 06A`, VT3$`Visit 07A`, units = "mins")) <= (1440 - 20)
+  
+  # Add [O] to Timestamp2 if not within 30 minutes
+  VT3$`Visit 07A` <- ifelse(
+    !VT3$Within480Minutesp2A,
+    (paste(format(VT3$`Visit 07A`, format = "%d%b%Y %H:%M"), "[O]")),
+    (format(VT3$`Visit 07A`, format = "%d%b%Y %H:%M"))
+  )}
+
+if ("Visit 07A" %in% names(VT3) & "Dose 07A" %in% names(VT3)) {
+  VT3$`Visit 07A` <- as.POSIXct(VT3$`Visit 07A`, format = "%m/%d/%Y %H:%M")
+  VT3$Within480Minutesp2A <- abs(difftime(VT3$`Dose 07A`, VT3$`Visit 07A`, units = "mins")) <= (240 - 20)
+  
+  # Add [O] to Timestamp2 if not within 30 minutes
+  VT3$`Visit 07A` <- ifelse(
+    !VT3$Within480Minutesp2A,
+    (paste(format(VT3$`Visit 07A`, format = "%d%b%Y %H:%M"), "[O]")),
+    (format(VT3$`Visit 07A`, format = "%d%b%Y %H:%M"))
+  )}
+
+
+
+
+#########################################################################
+############## VT3
+
+VT3 <- VT3 %>%
+  # Rename columns
+  rename(
+    `Participant ID` = `Dose PATID`,
+    Cohort = TRTSHOWN,
+    `Specimen Type` = ST
+  ) %>%
+  
+  # Remove the 'protseg' column
+  
+  
+  # Move renamed columns to the front
+  relocate(`Participant ID`, Cohort, `Specimen Type`, .before = everything()) %>%
+  # Reorder remaining columns by last 3 characters
+  {
+    cols <- names(.)[!names(.) %in% c("Participant ID", "Cohort", "Specimen Type")]
+    suf  <- substr(cols, nchar(cols) - 2, nchar(cols))
+    target <- c("Participant ID", "Cohort", "Specimen Type", cols[order(suf)])
+    relocate(., all_of(target))
+  }
+
+
+
+for (col in names(VT3)) {
+  if (inherits(VT3[[col]], "POSIXct")) {
+    VT3[[col]] <- format(VT3[[col]], "%d%b%Y %H:%M")
+  }
+}
+
+
+VT3 <- VT3 %>%
+  select(-starts_with("With")) 
+VT3 <- VT3 %>%
+  select(-starts_with("Visit PATID") )
+
+#####################################################
+#################### VT3
+
+
+
+# Function to detect and format date-like columns
+format_dates <- function(df) {
+  df %>%
+    mutate(across(
+      where(~ all(grepl("^\\d{4}-\\d{2}-\\d{2}", na.omit(.x)))),  # Detect ISO date strings
+      ~ format(as.POSIXct(.x, format = "%Y-%m-%d %H:%M:%S"), "%d%b%Y %H:%M"),
+      .names = "{.col}"
+    ))
+}
+
+# Apply formatting to VT
+VT3 <- format_dates(VT3)
+
+
+
+VT3 <- VT3 %>%
+  mutate(`Specimen Type` = case_when(
+    
+    `Specimen Type` == "URN" ~ "Urine",
+    TRUE ~ `Specimen Type`
+  ))
+
+
+
+
+
+
+
+# Relocate Visit 04 columns after Visit 03B if both exist
+if (any(grepl("^Visit 04", names(VT3))) && "Visit 03B" %in% names(VT3)) {
+  VT3 <- VT3 %>% relocate(matches("^Visit 04"), .after = "Visit 03B")
+}
+
+# Relocate Visit 08 columns after Visit 07D if both exist
+if (any(grepl("^Visit 08", names(VT3))) && "Visit 07D" %in% names(VT3)) {
+  VT3 <- VT3 %>% relocate(matches("^Visit 08"), .after = "Visit 07D")
+}
+
+# Relocate Visit 01DS columns after Visit 01D if both exist
+if (any(grepl("^Visit 01DS", names(VT3))) && "Visit 01D" %in% names(VT3)) {
+  VT3 <- VT3 %>% relocate(matches("^Visit 01DS"), .after = "Visit 01D")
+}
+
+# Relocate Visit 04 columns after Visit 03B if both exist
+if (any(grepl("^Visit 04", names(VT3))) && "Visit 03A" %in% names(VT3)) {
+  VT3 <- VT3 %>% relocate(matches("^Visit 04"), .after = "Visit 03A")
+}
+# Relocate Visit 04 columns after Visit 03B if both exist
+if (any(grepl("^Visit 04", names(VT3))) && "Visit 03B" %in% names(VT3)) {
+  VT3 <- VT3 %>% relocate(matches("^Visit 04"), .after = "Visit 03B")
+}
+
+# Relocate Visit 08 columns after Visit 07D if both exist
+if (any(grepl("^Visit 08", names(VT3))) && "Visit 07D" %in% names(VT3)) {
+  VT3 <- VT3 %>% relocate(matches("^Visit 08"), .after = "Visit 07D")
+}
+
+# Relocate Visit 01DS columns after Visit 01D if both exist
+if (any(grepl("^Visit 01ES", names(VT3))) && "Visit 01E" %in% names(VT3)) {
+  VT3 <- VT3 %>% relocate(matches("^Visit 01ES"), .after = "Visit 01E")
+}
+
+# Relocate Visit 01DS columns after Visit 01D if both exist
+if (any(grepl("^Visit 01AS", names(VT3))) && "Visit 01A" %in% names(VT3)) {
+  VT3 <- VT3 %>% relocate(matches("^Visit 01AS"), .after = "Visit 01A")
+}
+# Relocate Visit 01DS columns after Visit 01D if both exist
+if (any(grepl("^Visit 01BS", names(VT3))) && "Visit 01B" %in% names(VT3)) {
+  VT3 <- VT3 %>% relocate(matches("^Visit 01BS"), .after = "Visit 01B")
+}
+
+# Relocate Visit 01DS columns after Visit 01D if both exist
+if (any(grepl("^Visit 02AS", names(VT3))) && "Visit 02A" %in% names(VT3)) {
+  VT3 <- VT3 %>% relocate(matches("^Visit 02AS"), .after = "Visit 02A")
+}
+
+# Relocate Visit 01DS columns after Visit 01D if both exist
+if (any(grepl("^Visit 05BS", names(VT3))) && "Visit 05A" %in% names(VT3)) {
+  VT3 <- VT3 %>% relocate(matches("^Visit 05BS"), .after = "Visit 05A")
+}
+
+VT3 <- VT3[, !(names(VT3) %in% "Visit 00AS")]
+VT3 <- VT3[, !(names(VT3) %in% "Visit 00BS")]
+
+VT3 <- VT3 %>% select(-`Specimen Type`)
+
+
+
+# Remove the last column
+VT3 <- VT3[, -ncol(VT3)]
+
+# Assign to VTC
+
+VTC3 <- VT3 
+
+Error: List of 7
+ $ : POSIXct[1:11], format: "2025-06-28 11:00:00" "2025-07-16 09:00:00" "2025-07-16 09:00:00" ...
+ $ : POSIXct[1:1], format: "2026-12-22 08:00:00"
+ $ : POSIXct[1:1], format: "2026-12-22 08:00:00"
+ $ : POSIXct[1:1], format: "2026-12-22 08:00:00"
+ $ : POSIXct[1:1], format: "2026-12-22 08:00:00"
+ $ : POSIXct[1:1], format: "2026-12-22 08:00:00"
+ $ : POSIXct[1:1], format: "2026-12-22 08:00:00"
+Warning: Error in as.POSIXct.default: do not know how to convert 'VT3$`Dose 01A`' to class “POSIXct”
+  51: stop
+  50: as.POSIXct.default
+  49: as.POSIXct
+  48: eval [~/NLP-Access-975050011591@rshiny-crid-dev/data/23024/preprocessing/23024-visit_Time_Compliance_urn.R#104]
+  47: eval
+  45: source
+  40: server [/home/dnorthcott/NLP-Access-975050011591@rshiny-crid-dev/server.R#761]
+   1: runApp [/home/dnorthcott/NLP-Access-975050011591@rshiny-crid-dev/renv/staging/1/shiny#151]
+Error in as.POSIXct.default(VT3$`Dose 01A`) : 
+  do not know how to convert 'VT3$`Dose 01A`' to class “POSIXct”
